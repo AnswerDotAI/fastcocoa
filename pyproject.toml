@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fastcocoa"
+dynamic = ["version"]
+description = "Cocoa that reads like Swift: properties, kwarg selectors, and value bridging on top of pyobjc"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "Apache-2.0" }
+authors = [{name = "Jeremy Howard", email = "github@jhoward.fastmail.fm"}]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Operating System :: MacOS",
+]
+
+dependencies = ['fastcore>=2.1.14', 'pyobjc-core>=12.2.1', 'pyobjc-framework-Cocoa>=12.2.1']
+
+[project.optional-dependencies]
+dev = [
+  "fastship",
+  "build",
+  "twine",
+]
+
+[project.urls]
+Homepage = "https://github.com/AnswerDotAI/fastcocoa"
+
+[tool.setuptools.dynamic]
+version = { attr = "fastcocoa.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["fastcocoa"]
