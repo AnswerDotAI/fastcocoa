@@ -7,7 +7,7 @@ name = "fastcocoa"
 dynamic = ["version"]
 description = "Cocoa that reads like Swift: properties, kwarg selectors, and value bridging on top of pyobjc"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.10"
 license = { text = "Apache-2.0" }
 authors = [{name = "Jeremy Howard", email = "github@jhoward.fastmail.fm"}]
 classifiers = [
@@ -16,7 +16,7 @@ classifiers = [
   "Operating System :: MacOS",
 ]
 
-dependencies = ['fastcore>=2.1.14', 'pyobjc-core>=12.2.1', 'pyobjc-framework-Cocoa>=12.2.1']
+dependencies = ['fastcore>=2.1.16', 'pyobjc-core>=12.2.1', 'pyobjc-framework-Cocoa>=12.2.1']
 
 [project.optional-dependencies]
 dev = [
