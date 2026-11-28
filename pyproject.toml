@@ -7,7 +7,7 @@ name = "fastcocoa"
 dynamic = ["version"]
 description = "Cocoa that reads like Swift: properties, kwarg selectors, and value bridging on top of pyobjc"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "Apache-2.0"
 authors = [{name = "Jeremy Howard", email = "github@jhoward.fastmail.fm"}]
 classifiers = [
@@ -28,6 +28,7 @@ dev = [
 [project.urls]
 Homepage = "https://github.com/AnswerDotAI/fastcocoa"
 
+Documentation = "https://AnswerDotAI.github.io/fastcocoa/"
 [tool.setuptools.dynamic]
 version = { attr = "fastcocoa.__version__" }
 
