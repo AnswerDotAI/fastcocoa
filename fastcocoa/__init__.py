@@ -2,10 +2,12 @@
 
 `pyobjc` has twenty years of irreplaceable metadata (C function signatures, `(value, error)` out-param tupling, block signatures), but Cocoa code written with it reads as ceremony: `f.setDateFormat_('yyyy')`, `str(e.title())`, `saveEvent_span_error_`. Swift's niceness over the same APIs is a finite list of mechanical transforms, and `fastcocoa` applies them to `pyobjc` classes in place:
 
-    from fastcocoa.eventkit import EKEvent, EKEventStore
-    s = EKEventStore()
-    ev = EKEvent(eventStore=s, title=title, startDate=start)
-    s.save(ev, span='thisEvent')
+```python
+from fastcocoa.eventkit import EKEvent, EKEventStore
+s = EKEventStore()
+ev = EKEvent(eventStore=s, title=title, startDate=start)
+s.save(ev, span='thisEvent')
+```
 
 Everything is real `pyobjc` underneath: the same objects, delegates, and framework coverage.
 
@@ -25,10 +27,12 @@ Importing a class through a framework stub pythonifies it, and no other setup ex
 
 Beyond the runtime's own metadata, `fastcocoa` reads Apple's Swift symbol graphs, so methods also answer to their curated Swift names, with the argument labels every Swift tutorial shows:
 
-    s.save(ev, span='thisEvent', commit=True)   # saveEvent:span:commit:error:
-    f.string(from_=d)                           # stringFromDate: (a keyword label takes a trailing underscore)
-    await store.requestFullAccessToEvents()     # the importer's async variant, as an awaitable
-    EKSpan.thisEvent                            # enum cases as namespaces, importable from the stubs
+```python
+s.save(ev, span='thisEvent', commit=True)   # saveEvent:span:commit:error:
+f.string(from_=d)                           # stringFromDate: (a keyword label takes a trailing underscore)
+await store.requestFullAccessToEvents()     # the importer's async variant, as an awaitable
+EKSpan.thisEvent                            # enum cases as namespaces, importable from the stubs
+```
 
 Where Swift knows a parameter's class, an omitted one is built from leftover kwargs: `session.dataTask(URL=u)` constructs the `NSURLRequest` for `dataTask(with:)`. The ObjC spellings keep working, and remain the only spelling for selectors outside the public SDK surface. Extraction runs once per SDK version and needs the Xcode Command Line Tools; without a toolchain, `fastcocoa` warns once and the ObjC spellings still work.
 
@@ -43,15 +47,19 @@ The same tables carry Apple's header docs, so the surface is discoverable withou
 
 The search flow, end to end:
 
-    hits = sdksearch('capture.*screen|screen.*captur')
-    hits                  # numbered previews:  1 AVCaptureScreenInput.init(displayID): *Creates an ...*
-    hits[1]               # that hit in full: line, docs URL, typed params
-    c = hits[1].caller(AVCaptureScreenInput)  # the hit's call bound to a receiver: for an init hit the class itself, else a caller documented as that exact overload
-    c(displayID=CGMainDisplayID())            # construct it
+```python
+hits = sdksearch('capture.*screen|screen.*captur')
+hits                  # numbered previews:  1 AVCaptureScreenInput.init(displayID): *Creates an ...*
+hits[1]               # that hit in full: line, docs URL, typed params
+c = hits[1].caller(AVCaptureScreenInput)  # the hit's call bound to a receiver: for an init hit the class itself, else a caller documented as that exact overload
+c(displayID=CGMainDisplayID())            # construct it
+```
 
 ## Helpers
 
 `sortd('-creationDate,title')` builds `NSSortDescriptor` lists. `nsurl`/`nsdate`/`pydate`/`topy` convert values by hand where needed. `Sig` awaits a Cocoa callback from the event loop; `wait_cb` is its blocking twin for worker threads, with a `...` argument marking where the callback goes. `camera` is a running capture session as a context manager. `fastcocoa.swifttool` holds the symbol-graph extractor plus Swift build/sign/bundle helpers for making small signed apps. The escape hatch from all conversion is `pyobjc`'s own: `o.pyobjc_instanceMethods.title()` bypasses every descriptor."""
+# - order: 1
+# - title: Bridge and SDK Search
 __version__ = "0.1.1"
 
 
@@ -64,36 +72,80 @@ import objc
 from fastcore.utils import *
 from Foundation import NSArray, NSData, NSDate, NSDictionary, NSNumber, NSSortDescriptor, NSURL
 
-from .sdk import _tables, enumns, sdktable, swiftkey
-from .surface import full_docs, sdkclass, sdkgroups, sdkops, sdksearch
+from .sdk import _tables, enumns, sdktable, _swiftkey
 
-__all__ = ['chk', 'sortd', 'nsurl', 'nsdate', 'pydate', 'topy', 'pythonify', 'modattr', 'Sig', 'wait_cb', 'camera', 'sdkclass', 'sdkgroups', 'sdksearch', 'full_docs']
+__all__ = ['pythonify', 'modattr', 'chk', 'topy', 'sortd', 'nsurl', 'nsdate', 'pydate', 'Sig', 'wait_cb', 'camera', 'sdksearch', 'sdkclass', 'sdkgroups', 'full_docs']
 
 _INTS = b'cCsSiIlLqQB'
 objc.registerListType(L)  # so an `L` (which every bridged list return is) passes back into Cocoa as NSArray
 
+"""## Framework stubs and pythonify"""
 
-def chk(res):
-    "Unpack a Cocoa `(value, error)` or `(ok, error)` out-param pair, raising on a reported failure"
+def pythonify(
+    *classes, # Objective-C classes to patch in place
+    mod=None, # Framework module (e.g. `EventKit`), for resolving string enum names in calls
+): # The single class when one is passed, else the tuple of classes
+    """Give Cocoa classes Swift-grade Python ergonomics, in place.
+
+    Declared properties become converted Python descriptors, keyword calls like `o.saveEvent(ev, span=x)` assemble `saveEvent:span:error:` (raising on trailing error out-params), and `EKEvent(eventStore=s)` reaches class factories and settable properties. Ancestry properties are attached directly on each leaf class so they win pyobjc's selector cache, and classes reached through object properties are swept too. Idempotent; untouched pyobjc classes are unaffected.
+    """
+    if _skip is None: _init_skip()
+    nso = objc.lookUpClass('NSObject')
+    for cls in classes:
+        if cls is nso: continue  # patching NSObject itself would change every ObjC object
+        if cls in _mods: continue
+        _mods[cls] = mod
+        for k in reversed([k for k in cls.__mro__ if k is not nso and isinstance(k, type) and issubclass(k, nso)]):
+            for p in objc.propertiesForClass(k):
+                if p['name'] in _skip: continue
+                setattr(cls, p['name'], _mkprop(p))
+                if 'classname' in p and p['classname'] not in _VALS:
+                    try: pythonify(objc.lookUpClass(p['classname']), mod=mod)
+                    except objc.error: pass  # private classes are unreachable by name, and unneeded
+        if cls.instancesRespondToSelector_('objectAtIndex:') and cls.instancesRespondToSelector_('count'):
+            cls.__len__ = objc.python_method(lambda self: self.pyobjc_instanceMethods.count())
+            cls.__getitem__ = objc.python_method(lambda self, i: topy(self.pyobjc_instanceMethods.objectAtIndex_(i)))
+            cls.__iter__ = objc.python_method(lambda self: (self[i] for i in range(len(self))))
+            if not cls.instancesRespondToSelector_('map') and not cls.instancesRespondToSelector_('map:'):
+                cls.map = objc.python_method(lambda self, f, *args, **kw: L(self).map(f, *args, **kw))
+        cls.__getattr__ = objc.python_method(_fc_getattr)
+        type(cls).__call__ = _fc_call
+        type(cls).__getattr__ = _fc_mgetattr
+        type(cls).__dir__ = _fc_mdir
+        cls.__dir__ = objc.python_method(_fc_dir)  # completion shows the Swift heads beside the ObjC spellings
+    return classes[0] if len(classes) == 1 else classes
+
+
+def modattr(
+    mod, # Loaded pyobjc framework module
+    n:str, # Class, enum type, or constant name to look up
+): # Pythonified class, enum namespace, or raw framework attribute
+    "Framework stub `__getattr__`: classes arrive pythonified, and Objective-C enum type names arrive as case namespaces."
+    try: return enumns(mod, n)
+    except AttributeError: pass
+    v = getattr(mod, n)
+    if isinstance(v, objc.objc_class): pythonify(v, mod=mod)
+    return v
+
+
+"""## Value conversion and errors
+
+Swept properties and method return values convert Cocoa primitives (`NSString`, `NSDate`, `NSData`, `NSNumber`, containers) to Python equivalents automatically and raise on trailing `error:` out-parameters. Call these functions when converting values explicitly or unpacking raw `pyobjc` results.
+"""
+
+def chk(
+    res:tuple, # Cocoa `(value, error)` or `(ok, error)` out-param pair
+): # Unpacked value when no error occurred
+    "Unpack a Cocoa `(value, error)` or `(ok, error)` out-param pair, raising `RuntimeError` on failure."
     v, err = res
     if err is not None or v is False: raise RuntimeError(str(err) if err is not None else 'call failed')
     return v
 
 
-def sortd(
-    spec:str # Comma-separated keys, each optionally prefixed `-` for descending, e.g. `'-creationDate'`
-):
-    "An `NSSortDescriptor` list from a compact spec, for the many Cocoa APIs that take one"
-    return [NSSortDescriptor.sortDescriptorWithKey_ascending_(k.lstrip('-'), not k.startswith('-')) for k in spec.split(',')]
-
-
-def nsurl(path): return NSURL.fileURLWithPath_(str(Path(path).expanduser()))
-def nsdate(dt): return NSDate.dateWithTimeIntervalSince1970_(dt.timestamp())
-def pydate(d): return datetime.fromtimestamp(d.timeIntervalSince1970()) if d is not None else None
-
-
-def topy(o):
-    "A Cocoa value as its Python equivalent, recursively; other Cocoa objects pass through with their live class swept"
+def topy(
+    o, # Cocoa or Python value to convert
+): # Equivalent Python value (`str`, `datetime`, `bytes`, `bool`/`int`/`float`, `dict`, `L`), or pythonified Cocoa object
+    "Convert a Cocoa value to its Python equivalent recursively; other Cocoa objects pass through with their live class swept."
     if isinstance(o, str): return str(o)
     if isinstance(o, NSDate): return pydate(o)
     if isinstance(o, NSData): return bytes(o)
@@ -103,6 +155,44 @@ def topy(o):
     if isinstance(o, NSDictionary): return {topy(k): topy(v) for k,v in o.items()}
     if isinstance(o, (NSArray, list)): return L(topy(v) for v in o)  # a stored Python list round-trips as itself, not NSArray
     return _sweep(o)
+
+
+def sortd(
+    spec:str # Comma-separated keys, each optionally prefixed `-` for descending, e.g. `'-creationDate'`
+)->list: # List of `NSSortDescriptor` objects
+    "An `NSSortDescriptor` list from a compact spec, for the many Cocoa APIs that take one"
+    return [NSSortDescriptor.sortDescriptorWithKey_ascending_(k.lstrip('-'), not k.startswith('-')) for k in spec.split(',')]
+
+
+def nsurl(
+    path:str|Path, # Local filesystem path (expands `~`)
+): # File `NSURL`
+    "Convert a filesystem path to a file `NSURL`."
+    return NSURL.fileURLWithPath_(str(Path(path).expanduser()))
+
+
+def nsdate(
+    dt:datetime, # Python `datetime` to convert
+): # Equivalent `NSDate`
+    "Convert a Python `datetime` to an `NSDate`."
+    return NSDate.dateWithTimeIntervalSince1970_(dt.timestamp())
+
+
+def pydate(
+    d, # `NSDate` instance, or `None`
+)->datetime|None: # Equivalent local `datetime`, or `None`
+    """Convert an `NSDate` to a Python `datetime`.
+
+    ```{python}
+    from datetime import datetime
+    dt = datetime(2025, 1, 2, 3, 4, 5)
+    assert pydate(nsdate(dt)) == dt
+    assert len(sortd('-creationDate,title')) == 2
+    ```
+    """
+    return datetime.fromtimestamp(d.timeIntervalSince1970()) if d is not None else None
+
+
 
 
 def _sweep(o):
@@ -186,7 +276,7 @@ def _healmeta(klass, e):
 
 def _swiftmatch(klass, head, args, kwargs, side=None):
     "The Swift-name entry matching this call shape, with values ordered per its labels; an omitted labeled param may be fused from leftover kwargs"
-    ks = {swiftkey(k): v for k, v in kwargs.items()}
+    ks = {_swiftkey(k): v for k, v in kwargs.items()}
     for e in _entries(klass, head, side):
         labs = e['labels']
         if len(args) > len(labs) or any(l != '_' for l in labs[:len(args)]): continue
@@ -248,13 +338,6 @@ def _swiftinit(cls, kwargs):
     return chk(m(*vals, None)) if e.get('throws') and e['sel'].endswith('error:') else m(*vals)
 
 
-def modattr(mod, n):
-    "Framework stub `__getattr__`: classes arrive pythonified, and ObjC enum type names arrive as case namespaces"
-    try: return enumns(mod, n)
-    except AttributeError: pass
-    v = getattr(mod, n)
-    if isinstance(v, objc.objc_class): pythonify(v, mod=mod)
-    return v
 
 
 def _with_join(name, ks): return f"{name}With{ks[0][0].upper()}{ks[0][1:]}_" + ''.join(f'{k}_' for k in ks[1:])
@@ -399,35 +482,6 @@ def _mkprop(p):
 _VALS = {'NSString', 'NSArray', 'NSDictionary', 'NSDate', 'NSData', 'NSNumber'}
 
 
-def pythonify(*classes,
-    mod=None # The framework module (e.g. `EventKit`), for resolving string enum names in calls
-):
-    """Give Cocoa classes Swift-grade Python ergonomics, in place: declared properties become real (converted) attributes, `o.saveEvent(ev, span=x)` assembles `saveEvent:span:error:` (a trailing error out-param raises instead of returning), and `EKEvent(eventStore=s)` reaches class factory methods and settable properties. The whole ancestry's declared properties land on the class itself, base to derived: pyobjc caches resolved selectors into leaf class dicts, so only own-dict descriptors reliably win the lookup. Classes reached through declared object properties are swept too. Idempotent, and the rest of pyobjc is untouched."""
-    if _skip is None: _init_skip()
-    nso = objc.lookUpClass('NSObject')
-    for cls in classes:
-        if cls is nso: continue  # patching NSObject itself would change every ObjC object
-        if cls in _mods: continue
-        _mods[cls] = mod
-        for k in reversed([k for k in cls.__mro__ if k is not nso and isinstance(k, type) and issubclass(k, nso)]):
-            for p in objc.propertiesForClass(k):
-                if p['name'] in _skip: continue
-                setattr(cls, p['name'], _mkprop(p))
-                if 'classname' in p and p['classname'] not in _VALS:
-                    try: pythonify(objc.lookUpClass(p['classname']), mod=mod)
-                    except objc.error: pass  # private classes are unreachable by name, and unneeded
-        if cls.instancesRespondToSelector_('objectAtIndex:') and cls.instancesRespondToSelector_('count'):
-            cls.__len__ = objc.python_method(lambda self: self.pyobjc_instanceMethods.count())
-            cls.__getitem__ = objc.python_method(lambda self, i: topy(self.pyobjc_instanceMethods.objectAtIndex_(i)))
-            cls.__iter__ = objc.python_method(lambda self: (self[i] for i in range(len(self))))
-            if not cls.instancesRespondToSelector_('map') and not cls.instancesRespondToSelector_('map:'):
-                cls.map = objc.python_method(lambda self, f, *args, **kw: L(self).map(f, *args, **kw))
-        cls.__getattr__ = objc.python_method(_fc_getattr)
-        type(cls).__call__ = _fc_call
-        type(cls).__getattr__ = _fc_mgetattr
-        type(cls).__dir__ = _fc_mdir
-        cls.__dir__ = objc.python_method(_fc_dir)  # completion shows the Swift heads beside the ObjC spellings
-    return classes[0] if len(classes) == 1 else classes
 
 
 def _init_skip():
@@ -435,10 +489,17 @@ def _init_skip():
     _skip = {p['name'] for p in objc.propertiesForClass(objc.lookUpClass('NSObject'))}
 
 
+"""## Callbacks and camera capture
+
+Use `Sig` to bridge a Cocoa completion block into `asyncio`, `wait_cb()` for the blocking equivalent on a worker thread, and `camera()` for a running capture session on the default camera.
+"""
+
 class Sig:
     "Await a Cocoa callback from the loop: pass `sig.set` (any thread or queue) and `await sig.wait(secs)`"
     def __init__(self): self.loop, self.evt = asyncio.get_running_loop(), asyncio.Event()
-    def set(self): self.loop.call_soon_threadsafe(self.evt.set)
+    def set(self):
+        "Signal waiting coroutines from any thread or dispatch queue."
+        self.loop.call_soon_threadsafe(self.evt.set)
     async def wait(self,
         secs:float # Seconds before TimeoutError
     ): await asyncio.wait_for(self.evt.wait(), secs)
@@ -449,7 +510,7 @@ def wait_cb(
     *args, # Positional args for `f`; `...` marks the callback slot
     secs:float=10, # Seconds before TimeoutError
     **kwargs # Keyword args for `f`; `...` marks the callback slot
-):
+)->list: # Callback arguments converted through `topy`
     "Blocking twin of `Sig` for worker-thread bodies: call `f`, return the callback's args as Python values"
     got, evt = [], threading.Event()
     def cb(*a):
@@ -474,3 +535,11 @@ def camera():
     sess.startRunning()
     try: yield _sweep(outp)  # the session KVO-swizzles the output, so only the live type carries the ergonomics
     finally: sess.stopRunning()
+
+
+"""## Browsing and searching the SDK
+
+`fastcocoa` distills Apple's Swift symbol graphs and header comments into searchable Python tables. Search never triggers extraction silently; pass `frameworks=` to opt in.
+"""
+
+from .surface import sdksearch, sdkclass, sdkgroups, full_docs, sdkops

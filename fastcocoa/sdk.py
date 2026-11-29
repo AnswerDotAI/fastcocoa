@@ -1,4 +1,9 @@
-"Distilled SDK metadata from Swift symbol graphs: curated Swift names, enum cases, param classes, and async variants"
+"""Distilled SDK metadata from Swift symbol graphs: curated Swift names, enum cases, param classes, and async variants.
+
+Tables are extracted once per macOS SDK version using `swift-symbolgraph-extract` and cached under the XDG cache directory. Missing Xcode Command Line Tools emit a warning and fall back to an empty table.
+"""
+# - order: 4
+# - title: Distilled SDK tables
 
 import json, keyword, re, warnings
 
@@ -163,8 +168,10 @@ def _distill(g, hdocs=None):
 _tables = {}
 
 
-def sdktable(modname):
-    "The distilled table for framework `modname`, cached in memory and on disk per SDK version"
+def sdktable(
+    modname:str, # Apple framework name (e.g. `'EventKit'` or `'Foundation'`)
+)->dict: # Distilled symbol table (`classes`, `enums`, `classdocs`, `proptypes`), or empty dict if extraction fails
+    "Return the distilled symbol table for framework `modname`, cached in memory and on disk per SDK version."
     if modname in _tables: return _tables[modname]
     try:
         f = xdg_cache_home()/'fastcocoa'/'v6'/sdk_path().resolve().name/f'{modname}.json'
@@ -181,7 +188,7 @@ def sdktable(modname):
     return t
 
 
-def swiftkey(k):
+def _swiftkey(k):
     "A Python kwarg as its Swift label: one trailing underscore comes off a keyword spelling, so `for_` matches `for`"
     return k[:-1] if k.endswith('_') and keyword.iskeyword(k[:-1]) else k
 
@@ -194,8 +201,11 @@ class _EnumMeta(type):
     def __repr__(cls): return '\n'.join([cls.__name__] + [f'  {k} = {v!r}' for k, v in vars(cls).items() if not k.startswith('_')])
 
 
-def enumns(mod, name):
-    "A namespace type for ObjC enum `name` in framework `mod`: `enumns(EventKit, 'EKSpan').thisEvent` is `EKSpanThisEvent`"
+def enumns(
+    mod, # Loaded pyobjc framework module (e.g. `EventKit`)
+    name:str, # Objective-C enum type name (e.g. `'EKSpan'`)
+)->type: # Namespace class whose attributes map Swift case names to enum constants
+    "Return a namespace type for Objective-C enum `name` in framework `mod` (e.g. `enumns(EventKit, 'EKSpan').thisEvent` gives `EKSpanThisEvent`)."
     key = (mod.__name__, name)
     if key not in _enumns:
         cs = sdktable(mod.__name__).get('enums', {}).get(name)

@@ -1,4 +1,9 @@
-"Browse and search the distilled SDK: documented signatures, class and framework references, and cross-framework search"
+"""Browse and search the distilled SDK: documented signatures, class and framework references, and cross-framework search.
+
+`sdksearch`, `sdkclass`, `sdkgroups`, and `full_docs` are re-exported at top-level `fastcocoa`.
+"""
+# - order: 3
+# - title: SDK surface and search
 
 import keyword, objc, re
 from datetime import datetime
@@ -62,8 +67,12 @@ def _opline(op, link=True):
     return f"{head}: *{op.summary}*" if op.summary else head
 
 
-def sdkops(framework, head, entries):
-    "`SdkOp` records for `head`'s table `entries`; overload variants are stacked into each record's docstring"
+def sdkops(
+    framework:str, # Apple framework name
+    head:str, # Swift method or init head name
+    entries:list[dict], # Distilled table entries for `head`
+)->list[SdkOp]: # Documented `SdkOp` records with overload variants stacked in each docstring
+    "Build `SdkOp` records for `head`'s distilled table entries."
     ops = [SdkOp(framework, head, e) for e in entries]
     if len(ops) > 1:
         for op in ops:
@@ -98,10 +107,11 @@ def _livecls(c):
     except objc.error: return None
 
 
-def sdkclass(c,
-    framework=None # Framework name, needed only when `c` is a name from a not-yet-loaded table
-):
-    "One class as a browsable reference: methods and inits with signatures and abstracts, plus declared properties"
+def sdkclass(
+    c, # Class object, instance, or Objective-C class name string
+    framework:str=None, # Framework name, needed only when `c` is a string not in any loaded table
+)->SdkGroup: # Browsable class reference with methods, inits, and declared properties
+    "Return one class as a browsable Markdown reference with signatures, abstracts, and declared properties."
     name = c if isinstance(c, str) else c.__name__
     if framework is None: framework = _clsframework(c if isinstance(c, str) else type(c) if not isinstance(c, type) else c)
     t = sdktable(framework)
@@ -127,8 +137,10 @@ def _clsframework(c):
     return Path(str(NSBundle.bundleForClass_(c).bundlePath())).stem
 
 
-def sdkgroups(framework):
-    "A whole framework as an attribute-chained tree of `SdkGroup`s; `full_docs(sdkgroups('EventKit'))` is one markdown reference"
+def sdkgroups(
+    framework:str, # Apple framework name (e.g. `'EventKit'`)
+)->dict[str, SdkGroup]: # Single-entry mapping `{framework: root_group}` for `full_docs`
+    "Return a whole framework as an attribute-chained tree of `SdkGroup` objects; pass to `full_docs` for one Markdown reference."
     t = sdktable(framework)
     root = SdkGroup(framework, [])
     for cname in sorted(t.get('classes', {})):
@@ -184,11 +196,12 @@ class SdkHits(L):
 def _kindof(e, head): return 'protocol' if e.get('proto') else 'init' if head == 'init' else e['side']
 
 
-def sdksearch(pattern,
-    frameworks=None, # Framework name(s) to search, extracting tables if needed; default: every already-extracted framework
-    kind=None # Filter: 'im', 'cm', 'init', 'protocol', 'enum', or 'property'
-):
-    "Search extracted SDK tables: method/init hits match name, labels, param classes, and doc text; enums match type, case, and constant names; properties match class, name, and type"
+def sdksearch(
+    pattern:str, # Regular expression (smart-case, like `rg`) matched against names, labels, parameter types, and doc text
+    frameworks=None, # Framework name(s) to search, extracting tables if needed; default searches every already-extracted framework
+    kind:str=None, # Filter: `'im'`, `'cm'`, `'init'`, `'protocol'`, `'enum'`, or `'property'`
+)->SdkHits: # Matching `SdkHit` records as numbered previews
+    "Search extracted SDK tables across methods, inits, protocols, enums, and properties."
     fws = sorted(listify(frameworks) if frameworks else _extracted())
     flags = 0 if re.search(r'[A-Z]', pattern) else re.IGNORECASE  # smart-case, like rg
     pat = re.compile(pattern, flags)

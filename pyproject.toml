@@ -29,6 +29,10 @@ dev = [
 Homepage = "https://github.com/AnswerDotAI/fastcocoa"
 
 Documentation = "https://AnswerDotAI.github.io/fastcocoa/"
+
+[project.entry-points.nbdev]
+fastcocoa = "fastcocoa._modidx:d"
+
 [tool.setuptools.dynamic]
 version = { attr = "fastcocoa.__version__" }
 
