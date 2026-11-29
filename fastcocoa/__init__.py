@@ -123,7 +123,10 @@ def modattr(mod, n: str):
     return v
 
 
-"""## Value conversion and errors"""
+"""## Value conversion and errors
+
+Swept properties and method return values convert Cocoa primitives (`NSString`, `NSDate`, `NSData`, `NSNumber`, containers) to Python equivalents automatically and raise on trailing `error:` out-parameters. Call these functions when converting values explicitly or unpacking raw `pyobjc` results.
+"""
 
 def chk(res: tuple):
     "Unpack a Cocoa `(value, error)` or `(ok, error)` out-param pair, raising `RuntimeError` on failure."
@@ -133,7 +136,7 @@ def chk(res: tuple):
 
 
 def topy(o):
-    "Convert a Cocoa value to its Python equivalent recursively; other Cocoa objects pass through with their live class swept."
+    "Convert a Cocoa value to its Python equivalent recursively (`str`, `datetime`, `bytes`, `bool`/`int`/`float`, `dict`, `L`); other Cocoa objects pass through with their live class swept."
     if isinstance(o, str): return str(o)
     if isinstance(o, NSDate): return pydate(o)
     if isinstance(o, NSData): return bytes(o)
@@ -163,7 +166,7 @@ def nsdate(dt: datetime):
 
 
 def pydate(d) -> datetime | None:
-    """Convert an `NSDate` to a Python `datetime`.
+    """Convert an `NSDate` (or `None`) to a local Python `datetime`.
 
     ```{python}
     from datetime import datetime
@@ -465,12 +468,17 @@ def _init_skip():
     _skip = {p['name'] for p in objc.propertiesForClass(objc.lookUpClass('NSObject'))}
 
 
-"""## Callbacks and camera capture"""
+"""## Callbacks and camera capture
+
+Use `Sig` to bridge a Cocoa completion block into `asyncio`, `wait_cb()` for the blocking equivalent on a worker thread, and `camera()` for a running capture session on the default camera.
+"""
 
 class Sig:
     "Await a Cocoa callback from the loop: pass `sig.set` (any thread or queue) and `await sig.wait(secs)`"
     def __init__(self): self.loop, self.evt = asyncio.get_running_loop(), asyncio.Event()
-    def set(self): self.loop.call_soon_threadsafe(self.evt.set)
+    def set(self):
+        "Signal waiting coroutines from any thread or dispatch queue."
+        self.loop.call_soon_threadsafe(self.evt.set)
     async def wait(self,
         secs:float # Seconds before TimeoutError
     ): await asyncio.wait_for(self.evt.wait(), secs)
@@ -508,6 +516,9 @@ def camera():
     finally: sess.stopRunning()
 
 
-"""## Browsing and searching the SDK"""
+"""## Browsing and searching the SDK
+
+`fastcocoa` distills Apple's Swift symbol graphs and header comments into searchable Python tables. Search never triggers extraction silently; pass `frameworks=` to opt in.
+"""
 
 from .surface import sdksearch, sdkclass, sdkgroups, full_docs, sdkops

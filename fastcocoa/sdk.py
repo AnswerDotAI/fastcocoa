@@ -169,7 +169,7 @@ _tables = {}
 
 
 def sdktable(modname: str) -> dict:
-    "Return the distilled symbol table for framework `modname`, cached in memory and on disk per SDK version."
+    "Return the distilled symbol table (`classes`, `enums`, `classdocs`, `proptypes`) for framework `modname`, cached in memory and on disk per SDK version, or `{}` if extraction fails."
     if modname in _tables: return _tables[modname]
     try:
         f = xdg_cache_home()/'fastcocoa'/'v6'/sdk_path().resolve().name/f'{modname}.json'

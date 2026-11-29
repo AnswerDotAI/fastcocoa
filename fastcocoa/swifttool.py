@@ -12,7 +12,10 @@ __all__ = ['build_app', 'swift_build', 'mk_app', 'sign', 'verify_sig', 'codesign
     'zip_app', 'unzip_app', 'symbolgraph', 'sdk_path', 'swift_version']
 
 
-"""## Building app bundles"""
+"""## Building app bundles
+
+Use `build_app()` for the full release pipeline (compile, assemble `.app`, sign, and zip to `dist/<Name>.app.zip`), or call `swift_build()` and `mk_app()` separately.
+"""
 
 def build_app(
     path, # Swift package directory
@@ -65,7 +68,10 @@ def mk_app(
     (dest/'Contents/Info.plist').write_bytes(plistlib.dumps(info))
     return dest
 
-"""## Signing and archiving"""
+"""## Signing and archiving
+
+Always archive signed macOS bundles with `zip_app()` (`ditto`) rather than `zipfile` or `tar` so code signatures remain valid after extraction.
+"""
 
 def sign(
     path, # Bundle or binary to sign
