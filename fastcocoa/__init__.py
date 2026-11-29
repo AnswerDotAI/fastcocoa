@@ -348,9 +348,7 @@ def _fc_mgetattr(cls, name):
 
 
 def _fc_call(cls, *args, **kwargs):
-    """Metaclass `__call__`: pyobjc's init handling first; then the longest leading kwarg run that names a class
-    factory or `initWith...` (with or without a trailing `error:`), with every remaining kwarg assigned as a
-    settable property - so `EKEvent(eventStore=s, title=t)` constructs and configures in one call"""
+    """Metaclass `__call__`: pyobjc's init handling first; then the longest leading kwarg run that names a class factory or `initWith...` (with or without a trailing `error:`), with every remaining kwarg assigned as a settable property - so `EKEvent(eventStore=s, title=t)` constructs and configures in one call"""
     try: return _sweep(objc.objc_class.__call__(cls, *args, **kwargs))
     except TypeError:
         if kwargs and not args:
@@ -404,12 +402,7 @@ _VALS = {'NSString', 'NSArray', 'NSDictionary', 'NSDate', 'NSData', 'NSNumber'}
 def pythonify(*classes,
     mod=None # The framework module (e.g. `EventKit`), for resolving string enum names in calls
 ):
-    """Give Cocoa classes Swift-grade Python ergonomics, in place: declared properties become real (converted)
-    attributes, `o.saveEvent(ev, span=x)` assembles `saveEvent:span:error:` (a trailing error out-param raises
-    instead of returning), and `EKEvent(eventStore=s)` reaches class factory methods and settable properties.
-    The whole ancestry's declared properties land on the class itself, base to derived: pyobjc caches resolved
-    selectors into leaf class dicts, so only own-dict descriptors reliably win the lookup. Classes reached
-    through declared object properties are swept too. Idempotent, and the rest of pyobjc is untouched."""
+    """Give Cocoa classes Swift-grade Python ergonomics, in place: declared properties become real (converted) attributes, `o.saveEvent(ev, span=x)` assembles `saveEvent:span:error:` (a trailing error out-param raises instead of returning), and `EKEvent(eventStore=s)` reaches class factory methods and settable properties. The whole ancestry's declared properties land on the class itself, base to derived: pyobjc caches resolved selectors into leaf class dicts, so only own-dict descriptors reliably win the lookup. Classes reached through declared object properties are swept too. Idempotent, and the rest of pyobjc is untouched."""
     if _skip is None: _init_skip()
     nso = objc.lookUpClass('NSObject')
     for cls in classes:

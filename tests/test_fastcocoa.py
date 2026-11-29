@@ -1,5 +1,4 @@
-"""The bridge ergonomics against real Foundation objects: generated properties with value conversion,
-kwarg selector calls with auto-raising errors, factory construction, and the plumbing helpers."""
+"""The bridge ergonomics against real Foundation objects: generated properties with value conversion, kwarg selector calls with auto-raising errors, factory construction, and the plumbing helpers."""
 import asyncio
 from datetime import datetime
 from types import SimpleNamespace
