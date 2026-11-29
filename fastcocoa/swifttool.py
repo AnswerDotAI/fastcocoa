@@ -12,10 +12,7 @@ __all__ = ['build_app', 'swift_build', 'mk_app', 'sign', 'verify_sig', 'codesign
     'zip_app', 'unzip_app', 'symbolgraph', 'sdk_path', 'swift_version']
 
 
-"""## Building app bundles
-
-Use `build_app()` for the full release pipeline (compile, assemble `.app`, sign, and zip to `dist/<Name>.app.zip`), or call `swift_build()` and `mk_app()` separately.
-"""
+"""## Building app bundles"""
 
 def build_app(
     path, # Swift package directory
@@ -68,10 +65,7 @@ def mk_app(
     (dest/'Contents/Info.plist').write_bytes(plistlib.dumps(info))
     return dest
 
-"""## Signing and archiving
-
-Always archive signed macOS bundles with `zip_app()` (`ditto`) rather than `zipfile` or `tar` so code signatures remain valid after extraction.
-"""
+"""## Signing and archiving"""
 
 def sign(
     path, # Bundle or binary to sign
@@ -99,7 +93,7 @@ def codesign_req(
     return run('codesign', '-d', '-r-', path)
 
 
-def signing_ids()->dict[str, str]: # Keychain code-signing identities as `{name: sha1}`
+def signing_ids() -> dict[str, str]:
     "Code-signing identities in the keychain, as `{name: sha1}`"
     out = run('security', 'find-identity', '-v', '-p', 'codesigning')
     return {nm:h for h,nm in re.findall(r'\)\s+(\w+)\s+"([^"]+)"', out)}
@@ -145,25 +139,11 @@ def symbolgraph(
     return json.loads(f.read_text())
 
 
-def sdk_path()->Path: # Active macOS SDK directory
+def sdk_path() -> Path:
     "The active macOS SDK root"
     return Path(run('xcrun --show-sdk-path'))
 
 
-
-
-
-
-
-
-
-
-def swift_version()->str: # Active Swift toolchain version banner
+def swift_version() -> str:
     "The active Swift toolchain's version banner"
     return run('swift --version')
-
-
-
-
-
-

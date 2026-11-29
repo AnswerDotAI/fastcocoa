@@ -67,11 +67,7 @@ def _opline(op, link=True):
     return f"{head}: *{op.summary}*" if op.summary else head
 
 
-def sdkops(
-    framework:str, # Apple framework name
-    head:str, # Swift method or init head name
-    entries:list[dict], # Distilled table entries for `head`
-)->list[SdkOp]: # Documented `SdkOp` records with overload variants stacked in each docstring
+def sdkops(framework: str, head: str, entries: list[dict]) -> list[SdkOp]:
     "Build `SdkOp` records for `head`'s distilled table entries."
     ops = [SdkOp(framework, head, e) for e in entries]
     if len(ops) > 1:
@@ -137,9 +133,7 @@ def _clsframework(c):
     return Path(str(NSBundle.bundleForClass_(c).bundlePath())).stem
 
 
-def sdkgroups(
-    framework:str, # Apple framework name (e.g. `'EventKit'`)
-)->dict[str, SdkGroup]: # Single-entry mapping `{framework: root_group}` for `full_docs`
+def sdkgroups(framework: str) -> dict[str, SdkGroup]:
     "Return a whole framework as an attribute-chained tree of `SdkGroup` objects; pass to `full_docs` for one Markdown reference."
     t = sdktable(framework)
     root = SdkGroup(framework, [])

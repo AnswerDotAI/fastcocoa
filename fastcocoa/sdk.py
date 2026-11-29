@@ -168,9 +168,7 @@ def _distill(g, hdocs=None):
 _tables = {}
 
 
-def sdktable(
-    modname:str, # Apple framework name (e.g. `'EventKit'` or `'Foundation'`)
-)->dict: # Distilled symbol table (`classes`, `enums`, `classdocs`, `proptypes`), or empty dict if extraction fails
+def sdktable(modname: str) -> dict:
     "Return the distilled symbol table for framework `modname`, cached in memory and on disk per SDK version."
     if modname in _tables: return _tables[modname]
     try:
@@ -201,10 +199,7 @@ class _EnumMeta(type):
     def __repr__(cls): return '\n'.join([cls.__name__] + [f'  {k} = {v!r}' for k, v in vars(cls).items() if not k.startswith('_')])
 
 
-def enumns(
-    mod, # Loaded pyobjc framework module (e.g. `EventKit`)
-    name:str, # Objective-C enum type name (e.g. `'EKSpan'`)
-)->type: # Namespace class whose attributes map Swift case names to enum constants
+def enumns(mod, name: str) -> type:
     "Return a namespace type for Objective-C enum `name` in framework `mod` (e.g. `enumns(EventKit, 'EKSpan').thisEvent` gives `EKSpanThisEvent`)."
     key = (mod.__name__, name)
     if key not in _enumns:
