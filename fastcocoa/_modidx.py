@@ -49,3 +49,5 @@ d = { 'settings': { 'branch': 'main',
             'fastcocoa.sdk': { 'fastcocoa.sdk': ('api/sdk.html', 'fastcocoa/sdk.py'),
                                'fastcocoa.sdk.sdktable': ('api/sdk.html#sdktable', 'fastcocoa/sdk.py'),
                                'fastcocoa.sdk.enumns': ('api/sdk.html#enumns', 'fastcocoa/sdk.py')}}}
+
+docs = {'API': ['fastcocoa', 'fastcocoa.swifttool', 'fastcocoa.surface', 'fastcocoa.sdk']}
