@@ -1,15 +1,15 @@
 """Swift build, bundle, and code-signing helpers, so macOS app work happens in Python instead of one-off shell calls.
 
-Wraps `swift`, `codesign`, `ditto`, and `swift-symbolgraph-extract` via `fastcore.utils.run`, which raises on non-zero exit codes.
+Wraps `swift`, `codesign`, `ditto`, `pkgbuild`, `productbuild`, `notarytool`, and `swift-symbolgraph-extract` via `fastcore.utils.run`, which raises on non-zero exit codes.
 """
 # - order: 2
 # - title: Swift Build and Signing
 
 from fastcore.utils import *
-import re, json, platform, plistlib, shutil, tempfile
+import html, json, platform, plistlib, re, shutil, tempfile
 
-__all__ = ['build_app', 'swift_build', 'mk_app', 'sign', 'verify_sig', 'codesign_req', 'signing_ids',
-    'zip_app', 'unzip_app', 'symbolgraph', 'sdk_path', 'swift_version']
+__all__ = ['build_app', 'swift_build', 'mk_app', 'sign', 'verify_sig', 'codesign_req', 'signing_ids', 'installer_ids',
+    'zip_app', 'unzip_app', 'mk_pkg', 'notarize', 'symbolgraph', 'sdk_path', 'swift_version']
 
 
 """## Building app bundles
@@ -99,10 +99,19 @@ def codesign_req(
     return run('codesign', '-d', '-r-', path)
 
 
+def _find_ids(policy):
+    out = run('security', 'find-identity', '-v', '-p', policy)
+    return {nm:h for h,nm in re.findall(r'\)\s+(\w+)\s+"([^"]+)"', out)}
+
+
 def signing_ids() -> dict[str, str]:
     "Code-signing identities in the keychain, as `{name: sha1}`"
-    out = run('security', 'find-identity', '-v', '-p', 'codesigning')
-    return {nm:h for h,nm in re.findall(r'\)\s+(\w+)\s+"([^"]+)"', out)}
+    return _find_ids('codesigning')
+
+
+def installer_ids() -> dict[str, str]:
+    "Developer ID Installer identities in the keychain, as `{name: sha1}`"
+    return {k:v for k,v in _find_ids('basic').items() if k.startswith('Developer ID Installer')}
 
 
 def zip_app(
@@ -123,6 +132,95 @@ def unzip_app(
     "Extract a `zip_app` archive, preserving the signature"
     run('ditto', '-x', '-k', src, dest)
     return Path(dest)/Path(src).name.replace('.zip','')
+
+"""## Packages and notarization"""
+
+
+def _html_doc(s:str) -> str:
+    t = s.lstrip()
+    if t.lower().startswith(('<!doctype', '<html')): return s
+    body = s if t.startswith('<') else f'<p>{html.escape(s)}</p>'
+    return f'<!DOCTYPE html><html><body style="font-family:-apple-system,sans-serif;font-size:13px;line-height:1.5">{body}</body></html>'
+
+
+def mk_pkg(
+    dest, # Path of the `.pkg` to write
+    bundle_id:str, # Reverse-DNS package identifier
+    version:str='1.0', # Package version
+    root=None, # Payload directory (`--nopayload` when None)
+    scripts=None, # Scripts directory, or a single script path installed as `postinstall`
+    install_location:str=None, # Optional `--install-location` for payload packages
+    title:str=None, # Installer window title (defaults to `dest.stem`)
+    welcome:str=None, # Optional HTML or text shown on the welcome screen
+    conclusion:str=None, # Optional HTML or text shown on the final screen
+    user_home:bool=True, # Install into `$HOME` without an admin password (`enable_currentUserHome`)
+    identity:str=None # Developer ID Installer identity; auto-detected if None (False to skip signing)
+)->Path: # Written `.pkg` path
+    "Build and sign a macOS installer `.pkg` via `pkgbuild` and `productbuild`"
+    dest = Path(dest).expanduser()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        cmd = ['pkgbuild', '--identifier', bundle_id, '--version', version]
+        if root:
+            cmd += ['--root', root]
+            if install_location: cmd += ['--install-location', install_location]
+        else: cmd += ['--nopayload']
+        if scripts:
+            sp = Path(scripts).expanduser()
+            if sp.is_file():
+                sdir = tmp/'scripts'
+                sdir.mkdir()
+                shutil.copy2(sp, sdir/'postinstall')
+                (sdir/'postinstall').chmod(0o755)
+                sp = sdir
+            cmd += ['--scripts', sp]
+        run(*cmd, tmp/'component.pkg')
+        dom = 'enable_currentUserHome="true" enable_localSystem="false"' if user_home else 'enable_currentUserHome="false" enable_localSystem="true"'
+        res,tags = tmp/'res',[]
+        for kind,body in [('welcome', welcome), ('conclusion', conclusion)]:
+            if not body: continue
+            res.mkdir(exist_ok=True)
+            (res/f'{kind}.html').write_text(_html_doc(body))
+            tags.append(f'    <{kind} file="{kind}.html" mime-type="text/html"/>')
+        t,bid,ver = (html.escape(str(x), quote=True) for x in (title or dest.stem, bundle_id, version))
+        dist = '\n'.join([
+            '<?xml version="1.0" encoding="utf-8"?>',
+            '<installer-gui-script minSpecVersion="2">',
+            f'    <title>{t}</title>',
+            f'    <domains enable_anywhere="false" {dom}/>',
+            '    <options customize="never" require-scripts="false" rootVolumeOnly="false"/>',
+            *tags,
+            '    <choices-outline><line choice="default"/></choices-outline>',
+            f'    <choice id="default" title="{t}"><pkg-ref id="{bid}"/></choice>',
+            f'    <pkg-ref id="{bid}" version="{ver}" onConclusion="none">component.pkg</pkg-ref>',
+            '</installer-gui-script>',
+        ])
+        (tmp/'distribution.xml').write_text(dist)
+        pcmd = ['productbuild', '--distribution', tmp/'distribution.xml', '--package-path', tmp]
+        if tags: pcmd += ['--resources', res]
+        if identity is None:
+            identity = first(installer_ids())
+            if not identity: raise RuntimeError('No Developer ID Installer identity found')
+        if identity: pcmd += ['--sign', identity]
+        run(*pcmd, dest)
+    return dest
+
+
+def notarize(
+    path, # `.pkg`, `.dmg`, or `.zip` to submit to Apple's notary service
+    profile:str=None, # Keychain profile saved with `xcrun notarytool store-credentials`; defaults to `$NOTARY_PROFILE`
+    staple:bool=None # Staple the ticket onto `path`; defaults to True except for `.zip`
+)->Path: # Notarized `path`
+    "Submit `path` to `xcrun notarytool` and optionally staple the notarization ticket"
+    path = Path(path).expanduser()
+    if profile is None: profile = os.environ['NOTARY_PROFILE']
+    if staple is None: staple = path.suffix.lower() != '.zip'
+    out = run('xcrun', 'notarytool', 'submit', path, '--keychain-profile', profile, '--wait', '--output-format', 'json')
+    if json.loads(out).get('status') != 'Accepted': raise RuntimeError(out)
+    if staple: run('xcrun', 'stapler', 'staple', path)
+    return path
+
 
 """## SDK symbol graphs and toolchain"""
 

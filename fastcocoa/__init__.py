@@ -72,7 +72,7 @@ from Foundation import NSArray, NSData, NSDate, NSDictionary, NSNumber, NSSortDe
 
 from .sdk import _tables, enumns, sdktable, _swiftkey
 
-__all__ = ['pythonify', 'modattr', 'chk', 'topy', 'sortd', 'nsurl', 'nsdate', 'pydate', 'Sig', 'wait_cb', 'camera', 'sdksearch', 'sdkclass', 'sdkgroups', 'full_docs']
+__all__ = ['pythonify', 'modattr', 'chk', 'topy', 'sortd', 'nsurl', 'nsdate', 'pydate', 'Sig', 'wait_cb', 'camera']
 
 _INTS = b'cCsSiIlLqQB'
 objc.registerListType(L)  # so an `L` (which every bridged list return is) passes back into Cocoa as NSArray
@@ -521,4 +521,6 @@ def camera():
 `fastcocoa` distills Apple's Swift symbol graphs and header comments into searchable Python tables. Search never triggers extraction silently; pass `frameworks=` to opt in.
 """
 
-from .surface import sdksearch, sdkclass, sdkgroups, full_docs, sdkops
+from . import surface
+from .surface import *
+__all__ += surface.__all__
