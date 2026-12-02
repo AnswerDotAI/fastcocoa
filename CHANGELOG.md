@@ -1,5 +1,12 @@
 <!-- do not remove -->
 
+## 0.1.3
+
+### New Features
+
+- Add resources parameter to copy files and directories into Contents/Resources when building app bundles ([#3](https://github.com/AnswerDotAI/fastcocoa/issues/3))
+
+
 ## 0.1.2
 
 ### Bug Fixes
