@@ -56,8 +56,8 @@ def mk_app(
     resources:dict=None, # Optional `{dest_rel: src_path}` files or dirs copied into `Contents/Resources/`
     **plist # Extra Info.plist entries
 )->Path: # Path to the assembled `.app` bundle
-    "Assemble a macOS app bundle around `exe`, optionally compiling an Icon Composer document"
-    exe,dest = Path(exe),Path(dest)
+    "Assemble a macOS app bundle around `exe`, copying sibling SwiftPM `.bundle` dirs into `Contents/Resources/`"
+    exe,dest = Path(exe).expanduser(),Path(dest).expanduser()
     if dest.exists(): shutil.rmtree(dest)
     macos = dest/'Contents/MacOS'
     macos.mkdir(parents=True)
@@ -67,7 +67,8 @@ def mk_app(
     if app_icon:
         from iconmage import compile_icon  # optional dep: only icon compilation needs it
         info.update(compile_icon(app_icon, dest/'Contents/Resources', deployment_target))
-    for rel,src in (resources or {}).items():
+    bundles = {b.name: b for b in sorted(exe.parent.glob('*.bundle')) if b.is_dir()}
+    for rel,src in (bundles | (resources or {})).items():
         src,dst = Path(src).expanduser(),dest/'Contents/Resources'/rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         if src.is_dir(): shutil.copytree(src, dst, dirs_exist_ok=True)
