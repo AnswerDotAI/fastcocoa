@@ -60,7 +60,7 @@ c(displayID=CGMainDisplayID())            # construct it
 `sortd('-creationDate,title')` builds `NSSortDescriptor` lists. `nsurl`/`nsdate`/`pydate`/`topy` convert values by hand where needed. `Sig` awaits a Cocoa callback from the event loop; `wait_cb` is its blocking twin for worker threads, with a `...` argument marking where the callback goes. `camera` is a running capture session as a context manager. `fastcocoa.swifttool` holds the symbol-graph extractor plus Swift build/sign/bundle helpers for making small signed apps. The escape hatch from all conversion is `pyobjc`'s own: `o.pyobjc_instanceMethods.title()` bypasses every descriptor."""
 # - order: 1
 # - title: Bridge and SDK Search
-__version__ = "0.1.2"
+__version__ = "0.1.3"
 
 import asyncio, sys, threading
 from contextlib import contextmanager
