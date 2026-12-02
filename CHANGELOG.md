@@ -1,5 +1,12 @@
 <!-- do not remove -->
 
+## 0.1.4
+
+### New Features
+
+- Copy sibling SwiftPM resource bundles in `mk_app` ([#4](https://github.com/AnswerDotAI/fastcocoa/pull/4)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.3
 
 ### New Features
