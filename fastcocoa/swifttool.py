@@ -154,7 +154,8 @@ def mk_pkg(
     welcome:str=None, # Optional HTML or text shown on the welcome screen
     conclusion:str=None, # Optional HTML or text shown on the final screen
     user_home:bool=True, # Install into `$HOME` without an admin password (`enable_currentUserHome`)
-    identity:str=None # Developer ID Installer identity; auto-detected if None (False to skip signing)
+    identity:str=None, # Developer ID Installer identity; auto-detected if None (False to skip signing)
+    host_architectures:str='arm64,x86_64' # Comma-separated `hostArchitectures` in `distribution.xml` so Installer runs natively without Rosetta 2
 )->Path: # Written `.pkg` path
     "Build and sign a macOS installer `.pkg` via `pkgbuild` and `productbuild`"
     dest = Path(dest).expanduser()
@@ -184,12 +185,13 @@ def mk_pkg(
             (res/f'{kind}.html').write_text(_html_doc(body))
             tags.append(f'    <{kind} file="{kind}.html" mime-type="text/html"/>')
         t,bid,ver = (html.escape(str(x), quote=True) for x in (title or dest.stem, bundle_id, version))
+        arch = f' hostArchitectures="{html.escape(host_architectures, quote=True)}"' if host_architectures else ''
         dist = '\n'.join([
             '<?xml version="1.0" encoding="utf-8"?>',
             '<installer-gui-script minSpecVersion="2">',
             f'    <title>{t}</title>',
             f'    <domains enable_anywhere="false" {dom}/>',
-            '    <options customize="never" require-scripts="false" rootVolumeOnly="false"/>',
+            f'    <options customize="never" require-scripts="false" rootVolumeOnly="false"{arch}/>',
             *tags,
             '    <choices-outline><line choice="default"/></choices-outline>',
             f'    <choice id="default" title="{t}"><pkg-ref id="{bid}"/></choice>',
