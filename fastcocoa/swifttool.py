@@ -24,12 +24,13 @@ def build_app(
     hardened:bool=True, # Enable the hardened runtime, which requires an entitlement per protected resource
     app_icon=None, # Optional Icon Composer `.icon` document
     deployment_target:str=None, # Minimum macOS version; required with `app_icon`
+    resources:dict=None, # Optional `{dest_rel: src_path}` files or dirs copied into `Contents/Resources/`
     **plist # Extra Info.plist entries
 )->tuple[Path, Path]: # `(app_path, zip_path)`
     "Build, sign, and archive a Swift package, always as `build/<Name>.app` and `dist/<Name>.app.zip`, so the two cannot drift from the source or each other"
     path = Path(path).expanduser()
     exe = swift_build(path)
-    app = mk_app(exe, path/f'build/{exe.name}.app', bundle_id, app_icon=app_icon, deployment_target=deployment_target, **plist)
+    app = mk_app(exe, path/f'build/{exe.name}.app', bundle_id, app_icon=app_icon, deployment_target=deployment_target, resources=resources, **plist)
     sign(app, identity, hardened)
     return app, zip_app(app, path/f'dist/{exe.name}.app.zip')
 
@@ -52,6 +53,7 @@ def mk_app(
     bundle_id:str, # CFBundleIdentifier, which TCC grants attach to
     app_icon=None, # Optional Icon Composer `.icon` document
     deployment_target:str=None, # Minimum macOS version; required with `app_icon`
+    resources:dict=None, # Optional `{dest_rel: src_path}` files or dirs copied into `Contents/Resources/`
     **plist # Extra Info.plist entries
 )->Path: # Path to the assembled `.app` bundle
     "Assemble a macOS app bundle around `exe`, optionally compiling an Icon Composer document"
@@ -65,6 +67,11 @@ def mk_app(
     if app_icon:
         from iconmage import compile_icon  # optional dep: only icon compilation needs it
         info.update(compile_icon(app_icon, dest/'Contents/Resources', deployment_target))
+    for rel,src in (resources or {}).items():
+        src,dst = Path(src).expanduser(),dest/'Contents/Resources'/rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if src.is_dir(): shutil.copytree(src, dst, dirs_exist_ok=True)
+        else: shutil.copy2(src, dst)
     (dest/'Contents/Info.plist').write_bytes(plistlib.dumps(info))
     return dest
 
