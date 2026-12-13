@@ -87,7 +87,9 @@ class SdkGroup(OpGroup):
         super().__init__(name, ops)
         self.__doc__ = '\n'.join(f'- {_opline(op)}' for op in self.ops)
 
-    def _repr_markdown_(self): return f'## {self.name}\n\n{self.__doc__}'  # the title is repr-only: `full_docs` headings come from the group tree
+    def _reference(self): return f'## {self.name}\n\n{self.__doc__}'
+    def __pyskill_doc__(self): return self._reference()
+    def _repr_markdown_(self): return self._reference()
     __repr__ = _repr_markdown_
 
 
