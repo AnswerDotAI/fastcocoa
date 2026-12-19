@@ -4,7 +4,6 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fastcocoa"
-dynamic = ["version"]
 description = "Cocoa that reads like Swift: properties, kwarg selectors, and value bridging on top of pyobjc"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -17,6 +16,7 @@ classifiers = [
 ]
 
 dependencies = ['fastcore>=2.1.16', 'pyobjc-core>=12.2.1', 'pyobjc-framework-Cocoa>=12.2.1']
+version = "0.1.6"
 
 [project.optional-dependencies]
 dev = [
@@ -32,9 +32,6 @@ Documentation = "https://AnswerDotAI.github.io/fastcocoa/"
 
 [project.entry-points.fastship]
 fastcocoa = "fastcocoa._modidx:d"
-
-[tool.setuptools.dynamic]
-version = { attr = "fastcocoa.__version__" }
 
 [tool.setuptools.packages.find]
 include = ["fastcocoa"]
