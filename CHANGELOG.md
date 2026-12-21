@@ -1,5 +1,12 @@
 <!-- do not remove -->
 
+## 0.1.6
+
+### Bug Fixes
+
+- Fix SDK lookup and instance inspection ([#5](https://github.com/AnswerDotAI/fastcocoa/pull/5)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.5
 
 
