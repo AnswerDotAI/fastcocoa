@@ -11,9 +11,7 @@ from datetime import datetime
 from fastcore.utils import *
 from fastcore.apisurface import mk_doc, mk_sig, OpGroup, full_docs
 
-from fastcore.xdg import xdg_cache_home
-from .sdk import _tables, sdktable
-from .swifttool import sdk_path
+from .sdk import _tables, sdktable, _cache_dir, _methods
 
 __all__ = ['sdkops', 'sdkclass', 'sdkgroups', 'sdksearch', 'full_docs']
 
@@ -114,8 +112,9 @@ def sdkclass(
     framework:str=None, # Framework name, needed only when `c` is a string not in any loaded table
 )->SdkGroup: # Browsable class reference with methods, inits, and declared properties
     "Return one class as a browsable Markdown reference with signatures, abstracts, and declared properties."
+    if not isinstance(c, (str, type)): c = type(c)
     name = c if isinstance(c, str) else c.__name__
-    if framework is None: framework = _clsframework(c if isinstance(c, str) else type(c) if not isinstance(c, type) else c)
+    if framework is None: framework = _clsframework(c)
     t = sdktable(framework)
     heads = t.get('classes', {}).get(name, {})
     g = SdkGroup(name, [op for h, es in sorted(heads.items()) for op in sdkops(framework, h, es)])
@@ -152,7 +151,7 @@ def sdkgroups(framework: str) -> dict[str, SdkGroup]:
 
 def _extracted():
     "Framework names with a table already loaded or cached on disk for the current SDK (search never extracts silently)"
-    try: cached = {f.stem for f in (xdg_cache_home()/'fastcocoa'/'v4'/sdk_path().resolve().name).glob('*.json')}
+    try: cached = {f.stem for f in _cache_dir().glob('*.json')}
     except Exception: cached = set()
     return set(_tables) | cached
 
@@ -188,12 +187,31 @@ class SdkHits(L):
         return res
 
     def __repr__(self):
-        res = '\n'.join(f'{i:3} {truncstr(o.line, 156)}' for i, o in enumerate(self))
+        res = '\n'.join(f'{i:3} {truncstr(o.line, 156)}' for i,o in enumerate(self))
         if self.unsearched: res += f"\n-- not searched (no extracted table): {', '.join(self.unsearched)}"
-        return res or f"(no hits{'; not searched: ' + ', '.join(self.unsearched) if self.unsearched else ''})"
+        return res or '(no hits)'
 
 
 def _kindof(e, head): return 'protocol' if e.get('proto') else 'init' if head == 'init' else e['side']
+
+
+def _search(fw, pat, kind):
+    t = sdktable(fw)
+    if kind in (None, 'im', 'cm', 'init', 'protocol'):
+        for head,e in _methods(t):
+            entry_kind = _kindof(e, head)
+            if kind and kind != entry_kind: continue
+            types = filter(None, [*e['ptypes'], *e.get('ptexts', [])])
+            if pat.search(' '.join([e['cls'], head, *e['labels'], *types, e.get('doc', '')])):
+                yield SdkHit(fw, entry_kind, op=SdkOp(fw, head, e))
+    if kind in (None, 'enum'):
+        for en,cs in t.get('enums', {}).items():
+            for case,const in cs.items():
+                if pat.search(f'{en} {case} {const}'): yield SdkHit(fw, 'enum', line=f'{en}.{case} = {const}')
+    if kind in (None, 'property'):
+        for cls,ps in t.get('proptypes', {}).items():
+            for name,typ in ps.items():
+                if pat.search(f'{cls} {name} {typ}'): yield SdkHit(fw, 'property', line=f'{cls}.{name} ({typ}) [property]')
 
 
 def sdksearch(
@@ -203,25 +221,7 @@ def sdksearch(
 )->SdkHits: # Matching `SdkHit` records as numbered previews
     "Search extracted SDK tables across methods, inits, protocols, enums, and properties."
     fws = sorted(listify(frameworks) if frameworks else _extracted())
-    flags = 0 if re.search(r'[A-Z]', pattern) else re.IGNORECASE  # smart-case, like rg
-    pat = re.compile(pattern, flags)
-    hits = []
-    for fw in fws:
-        t = sdktable(fw)
-        if kind in (None, 'im', 'cm', 'init', 'protocol'):
-            for cname, heads in t.get('classes', {}).items():
-                for head, es in heads.items():
-                    for e in es:
-                        if kind is not None and _kindof(e, head) != kind: continue
-                        blob = ' '.join([cname, head, *e['labels'], *filter(None, e['ptypes']), e.get('doc', '')])
-                        if pat.search(blob): hits.append(SdkHit(fw, _kindof(e, head), op=first(sdkops(fw, head, [e]))))
-        if kind in (None, 'enum'):
-            for en, cs in t.get('enums', {}).items():
-                for case, const in cs.items():
-                    if pat.search(f'{en} {case} {const}'): hits.append(SdkHit(fw, 'enum', line=f'{en}.{case} = {const}'))
-        if kind in (None, 'property'):
-            for cname, ps in t.get('proptypes', {}).items():
-                for pname, ptype in ps.items():
-                    if pat.search(f'{cname} {pname} {ptype}'): hits.append(SdkHit(fw, 'property', line=f'{cname}.{pname} ({ptype}) [property]'))
+    pat = re.compile(pattern, 0 if re.search(r'[A-Z]', pattern) else re.IGNORECASE)
+    hits = [h for fw in fws for h in _search(fw, pat, kind)]
     hits.sort(key=lambda h: h.line)
     return SdkHits(hits, unsearched=sorted(set(_STUBS) - set(fws)) if frameworks is None else [])

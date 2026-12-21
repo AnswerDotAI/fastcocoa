@@ -62,14 +62,15 @@ c(displayID=CGMainDisplayID())            # construct it
 # - title: Bridge and SDK Search
 
 import asyncio, sys, threading
+from functools import cache
 from contextlib import contextmanager
 from datetime import datetime
 
 import objc
 from fastcore.utils import *
-from Foundation import NSArray, NSData, NSDate, NSDictionary, NSNumber, NSSortDescriptor, NSURL
+from Foundation import NSObject, NSArray, NSData, NSDate, NSDictionary, NSNumber, NSSortDescriptor, NSURL
 
-from .sdk import _tables, enumns, sdktable, _swiftkey
+from .sdk import _tables, enumns, sdktable, _swiftkey, _methods
 
 __all__ = ['pythonify', 'modattr', 'chk', 'topy', 'sortd', 'nsurl', 'nsdate', 'pydate', 'Sig', 'wait_cb', 'camera']
 
@@ -77,6 +78,26 @@ _INTS = b'cCsSiIlLqQB'
 objc.registerListType(L)  # so an `L` (which every bridged list return is) passes back into Cocoa as NSArray
 
 """## Framework stubs and pythonify"""
+
+def _install_properties(cls, mod):
+    for base in reversed(cls.__mro__):
+        if base is NSObject or not issubclass(base, NSObject): continue
+        for p in objc.propertiesForClass(base):
+            if p['name'] in _skip: continue
+            setattr(cls, p['name'], _mkprop(p))
+            name = p.get('classname')
+            if not name or name in _VALS: continue
+            try: pythonify(objc.lookUpClass(name), mod=mod)
+            except objc.error: pass  # Private classes need not be reachable by name.
+
+
+def _install_sequence(cls):
+    cls.__len__ = objc.python_method(lambda self: self.pyobjc_instanceMethods.count())
+    cls.__getitem__ = objc.python_method(lambda self, i: topy(self.pyobjc_instanceMethods.objectAtIndex_(i)))
+    cls.__iter__ = objc.python_method(lambda self: (self[i] for i in range(len(self))))
+    if not any(cls.instancesRespondToSelector_(s) for s in ('map','map:')):
+        cls.map = objc.python_method(lambda self, f, *args, **kw: L(self).map(f, *args, **kw))
+
 
 def pythonify(
     *classes, # Objective-C classes to patch in place
@@ -86,25 +107,12 @@ def pythonify(
 
     Declared properties become converted Python descriptors, keyword calls like `o.saveEvent(ev, span=x)` assemble `saveEvent:span:error:` (raising on trailing error out-params), and `EKEvent(eventStore=s)` reaches class factories and settable properties. Ancestry properties are attached directly on each leaf class so they win pyobjc's selector cache, and classes reached through object properties are swept too. Idempotent; untouched pyobjc classes are unaffected.
     """
-    if _skip is None: _init_skip()
-    nso = objc.lookUpClass('NSObject')
     for cls in classes:
-        if cls is nso: continue  # patching NSObject itself would change every ObjC object
-        if cls in _mods: continue
+        if cls is NSObject or cls in _mods: continue
         _mods[cls] = mod
-        for k in reversed([k for k in cls.__mro__ if k is not nso and isinstance(k, type) and issubclass(k, nso)]):
-            for p in objc.propertiesForClass(k):
-                if p['name'] in _skip: continue
-                setattr(cls, p['name'], _mkprop(p))
-                if 'classname' in p and p['classname'] not in _VALS:
-                    try: pythonify(objc.lookUpClass(p['classname']), mod=mod)
-                    except objc.error: pass  # private classes are unreachable by name, and unneeded
+        _install_properties(cls, mod)
         if cls.instancesRespondToSelector_('objectAtIndex:') and cls.instancesRespondToSelector_('count'):
-            cls.__len__ = objc.python_method(lambda self: self.pyobjc_instanceMethods.count())
-            cls.__getitem__ = objc.python_method(lambda self, i: topy(self.pyobjc_instanceMethods.objectAtIndex_(i)))
-            cls.__iter__ = objc.python_method(lambda self: (self[i] for i in range(len(self))))
-            if not cls.instancesRespondToSelector_('map') and not cls.instancesRespondToSelector_('map:'):
-                cls.map = objc.python_method(lambda self, f, *args, **kw: L(self).map(f, *args, **kw))
+            _install_sequence(cls)
         cls.__getattr__ = objc.python_method(_fc_getattr)
         type(cls).__call__ = _fc_call
         type(cls).__getattr__ = _fc_mgetattr
@@ -179,17 +187,19 @@ def pydate(d) -> datetime | None:
 
 def _sweep(o):
     "Pythonify the live class of a pass-through Cocoa object, so private subclasses work like their public ancestors"
-    if isinstance(o, objc.objc_object): pythonify(type(o), mod=_findmod(type(o)))
+    if isinstance(o, objc.objc_object) and type(o) not in _mods: pythonify(type(o), mod=_findmod(type(o)))
     return o
 
 
-_mods, _skip, _heads, _dirs = {}, None, {}, {}
+_mods, _dirs = {}, {}
+_skip = {p['name'] for p in objc.propertiesForClass(NSObject)}
 
 
 def _enum(mod, s):
     "The unique constant in `mod` whose name ends with `s` capitalized, so `'thisEvent'` finds `EKSpanThisEvent`"
     if mod is None: raise ValueError(f'cannot resolve {s!r}: pass `mod=` to `pythonify` for enum name lookup')
-    names = _dirs.setdefault(mod.__name__, dir(mod))
+    if mod.__name__ not in _dirs: _dirs[mod.__name__] = dir(mod)
+    names = _dirs[mod.__name__]
     suf = s[0].upper()+s[1:]
     cands = [n for n in names if n.endswith(suf)]
     if len(cands) != 1: raise ValueError(f'{s!r} matches {cands or "no constants"} in {mod.__name__}')
@@ -198,39 +208,61 @@ def _enum(mod, s):
 
 def _findmod(cls):
     "The framework module for `cls`: a pythonified ancestor's, else the loaded table whose classes its runtime ancestry hits"
-    if (m := first(m for c in cls.__mro__ if (m := _mods.get(c)) is not None)) is not None: return m
+    for base in cls.__mro__:
+        if (mod := _mods.get(base)) is not None: return mod
     names = {c.__name__ for c in cls.__mro__}
     mn = first(mn for mn, t in _tables.items() if names & t.get('classes', {}).keys())
     return sys.modules.get(mn) if mn else None
 
 
-def _table(klass):
-    "The distilled Swift-name table for `klass`'s framework, or empty when the class was never stubbed with one"
-    mod = _findmod(klass)
-    return sdktable(mod.__name__) if mod is not None else {}
+@cache
+def _headindex(name):
+    idx = {}
+    for head,e in _methods(sdktable(name)): idx.setdefault(head, []).append(e)
+    return idx
 
 
-def _entries(klass, head, side=None):
-    "Swift-name entries for `head` on `klass`: nearest ancestor's row, else any row whose selector the class answers (facade classes like NSURLSessionDownloadTask aren't in the runtime ancestry)"
-    cs = _table(klass).get('classes', {})
-    for k in klass.__mro__:
-        if (es := cs.get(k.__name__, {}).get(head)): return [e for e in es if side is None or e['side'] == side]
-    return [e for e in _headindex(klass).get(head, []) if (side is None or e['side'] == side) and _responds(klass, e)]
+class _Selectors:
+    "Resolve the live receiver's framework once per lookup, including private classes without a public superclass."
+    def __init__(self, cls, side):
+        self.cls, self.side, self.mod = cls, side, _findmod(cls)
+        self.names = [c.__name__ for c in self.cls.__mro__]
+        self.classes = sdktable(self.mod.__name__).get('classes', {}) if self.mod else {}
 
+    def entries(self, head):
+        for name in self.names:
+            if es := self.classes.get(name, {}).get(head): return [e for e in es if not self.side or e['side']==self.side]
+        if not self.classes: return []
+        es = _headindex(self.mod.__name__).get(head, ())
+        return [e for e in es if (not self.side or e['side']==self.side) and _responds(self.cls, e)]
 
-_headidx = {}
+    def heads(self):
+        if not self.classes: return set()
+        hs = {head for n in self.names for head,es in self.classes.get(n, {}).items() if any(e['side']==self.side for e in es)}
+        for head,es in _headindex(self.mod.__name__).items():
+            if head not in hs and any(e['side']==self.side and _responds(self.cls, e) for e in es): hs.add(head)
+        return hs
 
+    def match(self, head, args, kwargs):
+        "The Swift-name entry matching this call shape, with values ordered per its labels; an omitted labeled param may be fused from leftover kwargs"
+        ks = {_swiftkey(k): v for k, v in kwargs.items()}
+        for e in self.entries(head):
+            labs = e['labels']
+            if len(args) > len(labs) or any(l != '_' for l in labs[:len(args)]): continue
+            rem = labs[len(args):]
+            if [k for k in ks if k in rem] != [l for l in rem if l in ks]: continue  # label order is Swift's
+            extra = {k: v for k, v in ks.items() if k not in rem}
+            gaps = [l for l in rem if l not in ks]
+            if not gaps and not extra: return e, [*args, *(ks[l] for l in rem)]
+            if len(gaps) == 1 and gaps[0] != '_' and extra and (o := _fuse(e, len(args) + rem.index(gaps[0]), extra)) is not None:
+                return e, [*args, *(o if l == gaps[0] else ks[l] for l in rem)]
+        return None, None
 
-def _headindex(klass):
-    "Framework-wide `head -> entries` index for `klass`'s table"
-    mod = _findmod(klass)
-    if mod is None: return {}
-    if mod.__name__ not in _headidx:
-        idx = {}
-        for hs in _table(klass).get('classes', {}).values():
-            for h, es in hs.items(): idx.setdefault(h, []).extend(es)
-        _headidx[mod.__name__] = idx
-    return _headidx[mod.__name__]
+    def invoke(self, e, method, values):
+        vals = _enumvals(method, values, self.mod)
+        if e.get('async'): return _acall(method, vals, e.get('throws'))
+        if e.get('throws') and e['sel'].endswith('error:'): return chk(method(*vals, None))
+        return method(*vals)
 
 
 def _responds(klass, e):
@@ -256,22 +288,6 @@ def _healmeta(klass, e):
     if args: objc.registerMetaDataForSelector(klass.__name__.encode(), e['sel'].encode(), dict(arguments=args))
 
 
-def _swiftmatch(klass, head, args, kwargs, side=None):
-    "The Swift-name entry matching this call shape, with values ordered per its labels; an omitted labeled param may be fused from leftover kwargs"
-    ks = {_swiftkey(k): v for k, v in kwargs.items()}
-    for e in _entries(klass, head, side):
-        labs = e['labels']
-        if len(args) > len(labs) or any(l != '_' for l in labs[:len(args)]): continue
-        rem = labs[len(args):]
-        if [k for k in ks if k in rem] != [l for l in rem if l in ks]: continue  # label order is Swift's
-        extra = {k: v for k, v in ks.items() if k not in rem}
-        gaps = [l for l in rem if l not in ks]
-        if not gaps and not extra: return e, [*args, *(ks[l] for l in rem)]
-        if len(gaps) == 1 and gaps[0] != '_' and extra and (o := _fuse(e, len(args) + rem.index(gaps[0]), extra)) is not None:
-            return e, [*args, *(o if l == gaps[0] else ks[l] for l in rem)]
-    return None, None
-
-
 def _fuse(e, i, extra):
     "Construct entry `e`'s param `i` from leftover kwargs, when its class exists and they are all settable properties of it"
     if (tn := e['ptypes'][i]) is None: return None
@@ -282,21 +298,19 @@ def _fuse(e, i, extra):
     return cls(**extra)
 
 
-def _enumvals(m, vals, klass):
+def _enumvals(m, vals, mod):
     "String args destined for integer-typed slots resolved to enum constants, via `m`'s metadata"
     md = m.__metadata__()['arguments']
-    return [_enum(_findmod(klass), v) if isinstance(v, str) and md[i+2]['type'][:1] in _INTS else v for i, v in enumerate(vals)]
+    return [_enum(mod, v) if isinstance(v, str) and md[i+2]['type'][:1] in _INTS else v for i, v in enumerate(vals)]
 
 
-def _acall(m, vals, throws):
+async def _acall(m, vals, throws):
     "An awaitable for an importer-generated async twin: call `m` with a completion callback, resolve with its converted args"
-    async def go():
-        loop = asyncio.get_running_loop()
-        fut = loop.create_future()
-        def cb(*a): loop.call_soon_threadsafe(_finish, fut, a, throws)
-        m(*vals, cb)
-        return await fut
-    return go()
+    loop = asyncio.get_running_loop()
+    fut = loop.create_future()
+    def cb(*a): loop.call_soon_threadsafe(_finish, fut, a, throws)
+    m(*vals, cb)
+    return await fut
 
 
 def _finish(fut, a, throws):
@@ -311,13 +325,12 @@ def _finish(fut, a, throws):
 
 def _swiftinit(cls, kwargs):
     "An instance from the Swift `init(...)` table row matching `kwargs`: a class factory or `initWith...` selector"
-    e, vals = _swiftmatch(cls, 'init', (), kwargs)
+    lookup = _Selectors(cls, None)
+    e,vals = lookup.match('init', (), kwargs)
     if e is None: return None
-    attr = e['sel'].replace(':', '_')
-    m = getattr(cls.pyobjc_classMethods, attr, None) if e['side'] == 'cm' else getattr(cls.alloc(), attr, None)
-    if m is None: return None
-    vals = _enumvals(m, vals, cls)
-    return chk(m(*vals, None)) if e.get('throws') and e['sel'].endswith('error:') else m(*vals)
+    ms = cls.pyobjc_classMethods if e['side']=='cm' else cls.alloc()
+    m = getattr(ms, e['sel'].replace(':', '_'), None)
+    if m is not None: return lookup.invoke(e, m, vals)
 
 
 def _with_join(name, ks): return f"{name}With{ks[0][0].upper()}{ks[0][1:]}_" + ''.join(f'{k}_' for k in ks[1:])
@@ -329,84 +342,67 @@ class _Caller:
     def __init__(self, o, name, pin=None): self.o, self.name, self.pin = o, name, pin  # `pin`: an `SdkOp` fixing which overload documents this caller (dispatch is unaffected)
     def __repr__(self): return f'<fastcocoa caller {self.name!r} of {self.o!r}>'
 
-    def _ops(self):
-        "Table records for this head, as documented `SdkOp`s (empty when the head has no Swift-name rows)"
-        isc = isinstance(self.o, objc.objc_class)
-        klass = self.o if isc else type(self.o)
-        es = _entries(klass, self.name, 'cm' if isc else 'im')
-        mod = _findmod(klass)
-        return sdkops(mod.__name__, self.name, es) if es and mod is not None else []
+    def _selectors(self):
+        return _Selectors(self.o, 'cm') if isinstance(self.o, objc.objc_class) else _Selectors(type(self.o), 'im')
+
+    def _docs(self):
+        if self.pin is not None: return self.pin
+        lookup = self._selectors()
+        rows = lookup.entries(self.name)
+        if rows: return sdkops(lookup.mod.__name__, self.name, rows)[0]
 
     @property
     def __signature__(self):
-        if self.pin is not None: return self.pin.__signature__
-        ops = self._ops()
-        if not ops: raise AttributeError('__signature__')  # inspect falls back to the generic shape
-        return ops[0].__signature__
+        if op := self._docs(): return op.__signature__
+        raise AttributeError('__signature__')  # inspect falls back to the generic shape
 
     @property
     def __doc__(self):
-        ops = [self.pin] if self.pin is not None else self._ops()
-        return ops[0].__doc__ if ops else None
+        if op := self._docs(): return op.__doc__
+
     def __call__(self, *args, **kwargs):
-        isc = isinstance(self.o, objc.objc_class)
-        klass = self.o if isc else type(self.o)
-        ms = self.o.pyobjc_classMethods if isc else self.o.pyobjc_instanceMethods
-        e, vals = _swiftmatch(klass, self.name, args, kwargs, 'cm' if isc else 'im')
+        lookup = self._selectors()
+        ms = self.o.pyobjc_classMethods if lookup.side=='cm' else self.o.pyobjc_instanceMethods
+        e,vals = lookup.match(self.name, args, kwargs)
         if e is not None:
-            if not isc and e['cls'] not in {c.__name__ for c in klass.__mro__}: _healmeta(klass, e)
-        if e is not None and (m := getattr(ms, e['sel'].replace(':', '_'), None)) is not None:
-            vals = _enumvals(m, vals, klass)
-            if e.get('async'): return _acall(m, vals, e.get('throws'))
-            return topy(chk(m(*vals, None)) if e.get('throws') and e['sel'].endswith('error:') else m(*vals))
+            if lookup.side=='im' and e['cls'] not in lookup.names: _healmeta(lookup.cls, e)
+            if (m := getattr(ms, e['sel'].replace(':', '_'), None)) is not None:
+                return topy(lookup.invoke(e, m, vals))
         ks = list(kwargs)
-        if len(args) == 1: cands = ['_'.join([self.name, *ks]) + '_']
-        elif not args and ks: cands = [_with_join(self.name, ks)]  # no positional: the head absorbs the first label
+        if len(args)==1: sel = '_'.join([self.name, *ks]) + '_'
+        elif not args and ks: sel = _with_join(self.name, ks)
         else: raise TypeError(f'{self.name}: pass at most one positional argument; label the rest')
-        m, autoerr = None, False
-        for c in cands:
-            if (m := getattr(ms, c, None)) is not None: break
-            if (m := getattr(ms, c+'error_', None)) is not None:
-                autoerr = True
-                break
-        if m is None: raise AttributeError(f"{klass.__name__} has no selector like {' or '.join(cands)}")
-        vals = _enumvals(m, [*args, *kwargs.values()], klass)
-        res = chk(m(*vals, None)) if autoerr else m(*vals)
-        return topy(res)
+        m = getattr(ms, sel, None)
+        autoerr = m is None
+        if autoerr: m = getattr(ms, sel+'error_', None)
+        if m is None: raise AttributeError(f"{lookup.cls.__name__} has no selector like {sel}")
+        vals = _enumvals(m, [*args, *kwargs.values()], lookup.mod)
+        return topy(chk(m(*vals, None)) if autoerr else m(*vals))
 
 
-def _headset(klass, classside=False):
-    "The selector-family heads `klass` answers on one side: dir-derived head shapes plus the table's Swift names"
-    key = (klass, classside)
-    if key not in _heads:
-        sels = dir(klass.pyobjc_classMethods) if classside else objc.objc_class.__dir__(klass)  # the raw dir: our metaclass `__dir__` calls back in here
-        hs = {s.split('With')[0].split('_')[0] for s in sels} | {s.split('_')[0] for s in sels}
-        cs, side = _table(klass).get('classes', {}), 'cm' if classside else 'im'
-        for k in klass.__mro__: hs |= {h for h, es in cs.get(k.__name__, {}).items() if any(e['side'] == side for e in es)}
-        for h, es in _headindex(klass).items():
-            if h not in hs and any(e['side'] == side and _responds(klass, e) for e in es): hs.add(h)
-        _heads[key] = hs
-    return _heads[key]
+@cache
+def _headset(klass, side):
+    "Raw pyobjc names plus Swift selector heads, for tab completion and call validation."
+    sels = dir(klass.pyobjc_classMethods) if side=="cm" else objc.objc_class.__dir__(klass)
+    names = {s.partition('_')[0] for s in sels}
+    return names | {s.partition('With')[0] for s in names} | _Selectors(klass, side).heads()
 
 
-def _head_ok(klass, name, classside=False): return name in _headset(klass, classside)
+def _fc_dir(self): return [*objc.objc_object.__dir__(self), *_headset(type(self), 'im')]
 
 
-def _fc_dir(self): return [*objc.objc_object.__dir__(self), *_headset(type(self))]
-
-
-def _fc_mdir(cls): return [*objc.objc_class.__dir__(cls), *_headset(cls), *_headset(cls, True)]
+def _fc_mdir(cls): return [*objc.objc_class.__dir__(cls), *_headset(cls, 'im'), *_headset(cls, 'cm')]
 
 
 def _fc_getattr(self, name):
     if name.startswith('_'): raise AttributeError(name)
-    if not _head_ok(type(self), name): raise AttributeError(f'{type(self).__name__} has no property or selector family {name!r}')
+    if name not in _headset(type(self), 'im'): raise AttributeError(f'{type(self).__name__} has no property or selector family {name!r}')
     return _Caller(self, name)
 
 
 def _fc_mgetattr(cls, name):
     if name.startswith('_') or name.startswith('pyobjc'): raise AttributeError(name)
-    if not _head_ok(cls, name, classside=True): raise AttributeError(f'{cls.__name__} has no property or selector family {name!r}')
+    if name not in _headset(cls, 'cm'): raise AttributeError(f'{cls.__name__} has no property or selector family {name!r}')
     return _Caller(cls, name)
 
 
@@ -414,21 +410,18 @@ def _fc_call(cls, *args, **kwargs):
     """Metaclass `__call__`: pyobjc's init handling first; then the longest leading kwarg run that names a class factory or `initWith...` (with or without a trailing `error:`), with every remaining kwarg assigned as a settable property - so `EKEvent(eventStore=s, title=t)` constructs and configures in one call"""
     try: return _sweep(objc.objc_class.__call__(cls, *args, **kwargs))
     except TypeError:
-        if kwargs and not args:
-            if (o := _swiftinit(cls, kwargs)) is not None: return _sweep(o)
-            base = re.sub(r'^[A-Z]+(?=[A-Z])', '', cls.__name__)
-            ks = list(kwargs)
-            for n in range(len(ks), 0, -1):
-                lead, rest = ks[:n], ks[n:]
-                if not all(_settable(cls, k) for k in rest): continue
-                if (o := _construct(cls, base, lead, [kwargs[k] for k in lead])) is None: continue
-                _sweep(o)  # rest-property setters need the live class swept (cluster instances are private subclasses)
-                for k in rest: setattr(o, k, kwargs[k])
-                return o
-            if all(_settable(cls, k) for k in ks):
-                o = _sweep(objc.objc_class.__call__(cls))
-                for k,v in kwargs.items(): setattr(o, k, v)
-                return o
+        if args or not kwargs: raise
+        if (o := _swiftinit(cls, kwargs)) is not None: return _sweep(o)
+        base = re.sub(r'^[A-Z]+(?=[A-Z])', '', cls.__name__)
+        ks = list(kwargs)
+        for n in range(len(ks), -1, -1):
+            lead,rest = ks[:n],ks[n:]
+            if not all(_settable(cls, k) for k in rest): continue
+            o = _construct(cls, base, lead, [kwargs[k] for k in lead]) if n else objc.objc_class.__call__(cls)
+            if o is None: continue
+            _sweep(o)  # class clusters put the property setters on the live leaf
+            for k in rest: setattr(o, k, kwargs[k])
+            return o
         raise
 
 
@@ -437,17 +430,14 @@ def _construct(cls, base, ks, vals):
     for head in (base[0].lower()+base[1:], base):
         if (m := getattr(cls.pyobjc_classMethods, _with_join(head, ks), None)) is not None: return m(*vals)
     init = _with_join('init', ks)
-    if cls.instancesRespondToSelector_(init.replace('_', ':')): return getattr(cls.alloc(), init)(*vals)
-    if cls.instancesRespondToSelector_(init.replace('_', ':') + 'error:'): return chk(getattr(cls.alloc(), init + 'error_')(*vals, None))
-    return None
+    sel = init.replace('_', ':')
+    if cls.instancesRespondToSelector_(sel): return getattr(cls.alloc(), init)(*vals)
+    if cls.instancesRespondToSelector_(sel + 'error:'): return chk(getattr(cls.alloc(), init + 'error_')(*vals, None))
 
 
-def _settable(cls, k):
-    p = _mroprop(cls, k)
-    return isinstance(p, property) and p.fset is not None
-
-
-def _mroprop(cls, name): return first(p for k in cls.__mro__ if (p := k.__dict__.get(name)) is not None)
+def _settable(cls, name):
+    prop = first(p for base in cls.__mro__ if (p := base.__dict__.get(name)) is not None)
+    return isinstance(prop, property) and prop.fset is not None
 
 
 def _mkprop(p):
@@ -460,11 +450,6 @@ def _mkprop(p):
 
 
 _VALS = {'NSString', 'NSArray', 'NSDictionary', 'NSDate', 'NSData', 'NSNumber'}
-
-
-def _init_skip():
-    global _skip
-    _skip = {p['name'] for p in objc.propertiesForClass(objc.lookUpClass('NSObject'))}
 
 
 """## Callbacks and camera capture
