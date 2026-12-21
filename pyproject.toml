@@ -15,7 +15,7 @@ classifiers = [
   "Operating System :: MacOS",
 ]
 
-dependencies = ['fastcore>=2.1.16', 'pyobjc-core>=12.2.1', 'pyobjc-framework-Cocoa>=12.2.1']
+dependencies = ['fastcore>=2.3.30', 'pyobjc-core>=12.2.1', 'pyobjc-framework-Cocoa>=12.2.1']
 version = "0.1.7"
 
 [project.optional-dependencies]

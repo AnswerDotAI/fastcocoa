@@ -51,7 +51,7 @@ class SdkOp:
         self.docs_url = f"https://developer.apple.com/documentation/{framework.lower()}/{e['cls'].lower()}/{_swiftname(head, e['labels']).lower()}"
         sp = {p: p + '_' if keyword.iskeyword(p) else p for p in self.params}  # the inverse of `swiftkey`: labels stay Swift's, only keywords grow an underscore
         self.__signature__ = mk_sig(self, sp)
-        self.__doc__ = mk_doc(self, self.__signature__, sp)
+        self.__doc__ = mk_doc(self, self.__signature__)
 
     def __repr__(self): return f'<SdkOp {_opline(self)}>'
 
