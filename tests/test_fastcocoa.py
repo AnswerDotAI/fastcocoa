@@ -198,8 +198,9 @@ def test_async_wrapper():
 
 
 def test_table_docs():
-    "v4 tables carry header prose: per-entry abstracts and param docs, plus class abstracts"
-    t = sdktable('EventKit')
+    "Extract docs from the SDK even when the on-disk table is warm."
+    from fastcocoa.sdk import _distill, _headerdocs, symbolgraph
+    t = _distill(symbolgraph('EventKit'), _headerdocs('EventKit'))
     e = first(x for x in t['classes']['EKEventStore']['save'] if x['sel'] == 'saveEvent:span:error:')
     assert e['doc'].startswith('Saves changes to an event')
     assert e['pnames'] == ['event', 'span'] and e['pdocs'][0] == 'The event to save.'
@@ -220,6 +221,7 @@ def test_caller_docs():
     "A pending call is self-documenting: real `__signature__` and a docstring from the table"
     import inspect
     f = NSDateFormatter()
+    assert sdkclass(f).name == 'NSDateFormatter'
     c = f.string
     assert str(inspect.signature(c)) == '(from_: datetime.datetime)'  # a bridged Date param annotates as the Python type it accepts
     assert 'Docs: https://developer.apple.com/documentation/foundation/nsdateformatter/string(from:)' in c.__doc__
@@ -261,6 +263,7 @@ def test_sdksearch():
     from fastcocoa.surface import SdkHits
     sliced = SdkHits([1, 2, 3], unsearched=['Speech'])[:2]  # `_new` carries whole-collection state, per L's subclass contract
     assert type(sliced) is SdkHits and sliced.unsearched == ['Speech']
+    fastcocoa.sdk._tables.pop('EventKit')  # new process: only the on-disk table is available
     props = sdksearch('eventStoreIdentifier')  # properties are in the default scope, straight from the table
     assert any(h.kind == 'property' and 'EKEventStore.eventStoreIdentifier' in repr(h) for h in props)
     assert all(h.kind == 'property' for h in sdksearch('identifier', frameworks='EventKit', kind='property'))
@@ -285,6 +288,7 @@ def test_value_typed_params():
     assert e['ptexts'] == ['CGDirectDisplayID']
     op = first(sdkops('AVFoundation', 'init', [e]))
     assert 'CGDirectDisplayID' in str(op.__signature__)
+    assert any(h.cls=='AVCaptureScreenInput' for h in sdksearch('CGDirectDisplayID', frameworks='AVFoundation', kind='init'))
 
 
 def test_struct_properties():

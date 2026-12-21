@@ -17,36 +17,17 @@ __all__ = ['sdktable', 'enumns']
 _KINDS = {'swift.method', 'swift.type.method', 'swift.init'}
 
 
-def _has_kw(s, kw): return any(f.get('kind') == 'keyword' and f.get('spelling') == kw for f in s.get('declarationFragments', []))
+def _param_type(p):
+    "Objective-C class for constructing options, or Swift type spelling for display."
+    types = [f for f in p['declarationFragments'] if f['kind']=='typeIdentifier']
+    if not types: return None,None
+    # For nested classes (NSWorkspace.OpenConfiguration), the last type names the class.
+    if m := re.match(r'c:objc\(cs\)(\w+)', types[-1].get('preciseIdentifier', '')): return m[1],None
+    text = '.'.join(f['spelling'] for f in types)
+    return None,text if text and text!='Any' else None
 
 
-def _labels(title):
-    "Argument labels from a Swift name like `save(_:span:)`"
-    return [l for l in title[title.index('(')+1:title.rindex(')')].split(':') if l] if '(' in title else []
-
-
-def _ptypes(s):
-    "Per-parameter ObjC class names (None for value/enum/block params)"
-    res = []
-    for p in (s.get('functionSignature') or {}).get('parameters', []):
-        t = last(f for f in p['declarationFragments'] if f['kind'] == 'typeIdentifier')  # nested Swift names (NSWorkspace.OpenConfiguration) emit outer then inner: the inner is the class
-        m = re.match(r'c:objc\(cs\)(\w+)', t.get('preciseIdentifier', '')) if t else None
-        res.append(m[1] if m else None)
-    return res
-
-
-def _ptexts(s, ptypes):
-    "Type spellings for positions `_ptypes` left None (value typedefs like `CGDirectDisplayID`), for signature display"
-    res = []
-    for p, t in zip((s.get('functionSignature') or {}).get('parameters', []), ptypes):
-        sp = '.'.join(f['spelling'] for f in p['declarationFragments'] if f['kind'] == 'typeIdentifier')
-        res.append(sp if t is None and sp and sp != 'Any' else None)
-    return res
-
-
-def _clean(s):
-    "A comment body as one capped line: decorations stripped, whitespace collapsed"
-    return re.sub(r'\s+', ' ', s).strip()[:200]
+def _clean(s): return ' '.join(s.split())[:200]
 
 
 def _parsedoc(lines):
@@ -65,114 +46,109 @@ def _parsedoc(lines):
     return abstract, params
 
 
-def _selparts(decl):
-    "`(selector, [internal names])` for an ObjC method declaration, read from its paren-depth-0 text"
-    body, flat, depth = re.sub(r'^[-+]\s*', '', decl), '', 0
-    for ch in body:
+def _selector(decl):
+    "Read the selector outside parenthesized types and block signatures."
+    flat,depth = '',0
+    for ch in decl:
         if ch == '(': depth += 1
-        elif ch == ')':
-            depth -= 1
-            if depth == 0: flat += '\x00'
+        elif ch == ')': depth -= 1
+        elif not depth: flat += ch
+    if parts := re.findall(r'(\w+)\s*:', flat): return ':'.join(parts) + ':'
+    if match := re.match(r'[-+]\s*(\w+)', flat): return match[1]
+
+
+def _read_header(lines, seldocs, clsdocs):
+    cls, pending, slashes = None, None, []
+    for s in lines:
+        if s.startswith('///'):
+            slashes.append(s[3:])
             continue
-        if depth == 0: flat += ch
-    parts = re.findall(r'(\w+)\s*:', flat)
-    if not parts:
-        m = re.match(r'\s*\x00\s*(\w+)', flat)
-        return (m[1], []) if m else (None, [])
-    return ':'.join(parts) + ':', re.findall(r':\s*\x00\s*(\w+)', flat)
+        if slashes: pending,slashes = _parsedoc(slashes),[]
+        if s.startswith(('/*!', '/**')) and not s.startswith('/**/'):
+            block = [s[3:]]
+            while '*/' not in block[-1]:
+                if (line := next(lines, None)) is None: return
+                block.append(line)
+            block[-1] = block[-1].partition('*/')[0]
+            pending = _parsedoc(l.lstrip('* ') for l in block)
+        elif m := re.match(r'@(?:interface|protocol)\s+(\w+)', s):
+            cls = m[1]
+            if pending and pending[0]: clsdocs.setdefault(cls, pending[0])
+            pending = None
+        elif s.startswith('@end'): cls = None
+        elif cls and s.startswith(('-', '+')):
+            while ';' not in s and '{' not in s:
+                if (line := next(lines, None)) is None: return
+                s += ' ' + line
+            if pending and pending[0] and (sel := _selector(s)): seldocs.setdefault((cls,sel), pending)
+            pending = None
+        elif s and not s.startswith('//') and not re.fullmatch(r'[A-Z][A-Z0-9_]*(\(.*\))?;?', s):
+            pending = None  # Availability macros can separate a comment from its declaration.
 
 
 def _headerdocs(modname):
-    "Per-framework header prose: `({(cls, sel): (abstract, {param: doc})}, {cls: abstract})`, best-effort from `Headers/*.h`"
     seldocs, clsdocs = {}, {}
     fw = sdk_path()/f'System/Library/Frameworks/{modname}.framework'
     hdir = first(p for p in (fw/'Versions/A/Headers', fw/'Headers') if p.exists())
-    if hdir is None: return seldocs, clsdocs
-    for h in hdir.glob('*.h'):
-        cls, pend, block, decl, sls = None, None, None, None, []
-        for line in h.read_text(errors='replace').splitlines():
-            s = line.strip()
-            if decl is not None:  # a wrapped method declaration continues until ; or {
-                decl += ' ' + s
-                if ';' in s or '{' in s:
-                    sel, _ = _selparts(decl)
-                    if pend and pend[0] and sel: seldocs.setdefault((cls, sel), pend)
-                    decl = pend = None
-                continue
-            if block is not None:  # inside a /*! or /** comment
-                if '*/' in s:
-                    block.append(s.split('*/')[0].lstrip('* '))
-                    pend, block = _parsedoc(block), None
-                else: block.append(s.lstrip('* '))
-                continue
-            if s.startswith('///'):
-                sls.append(s.removeprefix('///'))
-                continue
-            if sls: pend, sls = _parsedoc(sls), []
-            if s.startswith(('/*!', '/**')) and not s.startswith('/**/'):
-                body = s[3:]
-                if '*/' in body: pend = _parsedoc([body.split('*/')[0]])
-                else: block = [body]
-            elif (m := re.match(r'@(?:interface|protocol)\s+(\w+)', s)):
-                cls = m[1]
-                if pend and pend[0]: clsdocs.setdefault(cls, pend[0])
-                pend = None
-            elif s.startswith('@end'): cls = None
-            elif s.startswith(('-', '+')) and cls:
-                if ';' in s or '{' in s:
-                    sel, _ = _selparts(s)
-                    if pend and pend[0] and sel: seldocs.setdefault((cls, sel), pend)
-                    pend = None
-                else: decl = s
-            elif s and not s.startswith('//') and not re.fullmatch(r'[A-Z][A-Z0-9_]*(\(.*\))?;?', s): pend = None  # availability macros sit between a comment and its declaration
+    if hdir:
+        for h in hdir.glob('*.h'):
+            with h.open(errors='replace') as f: _read_header(map(str.strip, f), seldocs, clsdocs)
     return seldocs, clsdocs
 
 
-def _pnames(s):
-    "Per-parameter internal names from the Swift signature, naming positions whose label is `_`"
-    return [p.get('name') for p in (s.get('functionSignature') or {}).get('parameters', [])]
+def _method(s, match, docs):
+    owner,cls,side,sel = match.groups()
+    head,_,tail = s['names']['title'].partition('(')
+    params = (s.get('functionSignature') or {}).get('parameters', [])
+    names = [p.get('name') for p in params]
+    types = [_param_type(p) for p in params]
+    labels = [label for label in tail.removesuffix(')').split(':') if label]
+    e = dict(cls=cls, sel=sel, labels=labels, side=side, ptypes=[t for t,_ in types])
+    if owner=='pl': e['proto'] = 1
+    if any(texts := [txt for _,txt in types]): e['ptexts'] = texts
+    if any(names): e['pnames'] = names
+    if (hd := docs.get((cls,sel))):
+        e['doc'] = hd[0]
+        if any(pd := [hd[1].get(n) for n in names]): e['pdocs'] = pd
+    for f in s.get('declarationFragments', []):
+        if f['kind']=='keyword' and f['spelling'] in ('throws','async'): e[f['spelling']] = 1
+    return head,e
 
 
-def _distill(g, hdocs=None):
-    "One framework's symbol graph as `{'classes': {cls: {head: [entry,...]}}, 'enums': {objc_name: {case: constant}}, 'classdocs': {cls: abstract}, 'proptypes': {cls: {prop: swift_type}}}`"
+def _distill(g, hdocs):
     classes, enums, props = {}, {}, {}
     seldocs, clsdocs = hdocs or ({}, {})
     for s in g['symbols']:
         usr, kind = s['identifier']['precise'], s['kind']['identifier']
-        if '::SYNTHESIZED::' in usr: continue  # Swift-version aliases and protocol-extension copies
-        if kind == 'swift.property':
-            if (m := re.match(r'c:objc\((?:cs|pl)\)(\w+)\(py\)(\w+)$', usr)):
-                decl = ''.join(f['spelling'] for f in s.get('declarationFragments', []))
-                sp = m2[1] if (m2 := re.match(r'var \w+: (.+?)(?: \{.*)?$', decl)) else None  # `var name: TYPE { get set }`
-                if sp: props.setdefault(m[1], {})[m[2]] = sp
-            continue
-        if kind == 'swift.enum.case':
-            if (m := re.match(r'c:@E@(\w+)@(\w+)$', usr)): enums.setdefault(m[1], {})[s['pathComponents'][-1]] = m[2]
-        elif kind in _KINDS:
-            if (m := re.match(r'c:objc\((cs|pl)\)(\w+)\((im|cm)\)(.+)$', usr)) is None: continue
-            side0, cname, side, sel = m.groups()
-            title = s['names']['title']
-            e = dict(cls=cname, sel=sel, labels=_labels(title), side=side, ptypes=_ptypes(s))
-            if side0 == 'pl': e['proto'] = 1
-            if any(pt := _ptexts(s, e['ptypes'])): e['ptexts'] = pt
-            if any(ns := _pnames(s)): e['pnames'] = ns
-            if (hd := seldocs.get((cname, sel))):
-                e['doc'] = hd[0]
-                if any(pd := [hd[1].get(n) for n in ns]): e['pdocs'] = pd
-            if _has_kw(s, 'throws'): e['throws'] = 1
-            if _has_kw(s, 'async'): e['async'] = 1
-            classes.setdefault(cname, {}).setdefault(title.split('(')[0], []).append(e)
-    return dict(classes=classes, enums=enums, classdocs={k: v for k, v in clsdocs.items() if k in classes}, proptypes=props)
+        if '::SYNTHESIZED::' in usr: continue  # Swift aliases and protocol-extension copies
+        if kind == 'swift.property' and (m := re.fullmatch(r'c:objc\((?:cs|pl)\)(\w+)\(py\)(\w+)', usr)):
+            decl = ''.join(f['spelling'] for f in s.get('declarationFragments', []))
+            if t := re.match(r'var \w+: (.+?)(?: \{.*)?$', decl): props.setdefault(m[1], {})[m[2]] = t[1]
+        elif kind == 'swift.enum.case' and (m := re.fullmatch(r'c:@E@(\w+)@(\w+)', usr)):
+            enums.setdefault(m[1], {})[s['pathComponents'][-1]] = m[2]
+        elif kind in _KINDS and (m := re.fullmatch(r'c:objc\((cs|pl)\)(\w+)\((im|cm)\)(.+)', usr)):
+            head,e = _method(s, m, seldocs)
+            classes.setdefault(e['cls'], {}).setdefault(head, []).append(e)
+    return dict(classes=classes, enums=enums, classdocs={k:v for k,v in clsdocs.items() if k in classes}, proptypes=props)
 
 
 _tables = {}
+
+
+def _cache_dir(): return xdg_cache_home()/'fastcocoa'/'v6'/sdk_path().resolve().name
+
+
+def _methods(table):
+    for heads in table.get('classes', {}).values():
+        for head,entries in heads.items():
+            for entry in entries: yield head,entry
 
 
 def sdktable(modname: str) -> dict:
     "Return the distilled symbol table (`classes`, `enums`, `classdocs`, `proptypes`) for framework `modname`, cached in memory and on disk per SDK version, or `{}` if extraction fails."
     if modname in _tables: return _tables[modname]
     try:
-        f = xdg_cache_home()/'fastcocoa'/'v6'/sdk_path().resolve().name/f'{modname}.json'
+        f = _cache_dir()/f'{modname}.json'
         if not f.exists():
             f.parent.mkdir(parents=True, exist_ok=True)
             try: hdocs = _headerdocs(modname)
