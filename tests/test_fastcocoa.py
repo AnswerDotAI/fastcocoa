@@ -162,10 +162,12 @@ def test_swift_names():
 
 def test_swift_init():
     "Constructors reach Swift `init(...)` rows: factories and initWith selectors by exact label match"
-    from fastcocoa.foundation import NSURLSession, NSURLSessionConfiguration
+    from fastcocoa.foundation import NSMutableURLRequest, NSURLSession, NSURLSessionConfiguration
     cfg = NSURLSessionConfiguration.ephemeralSessionConfiguration()
     s = NSURLSession(configuration=cfg)  # sessionWithConfiguration: via init(configuration:)
     assert s.configuration.allowsCellularAccess is not None
+    req = NSMutableURLRequest(url=nsurl('/etc/hosts'), HTTPMethod='POST')
+    assert req.URL.path == '/etc/hosts' and req.HTTPMethod == 'POST'
 
 
 def test_enum_namespace():
@@ -259,6 +261,8 @@ def test_sdksearch():
     assert any('EKSpan.thisEvent' in repr(h) for h in spans)
     byparam = sdksearch('EKReminder', frameworks='EventKit', kind='im')
     assert all(h.kind == 'im' for h in byparam) and len(byparam) > 0
+    rules = sdksearch(r'\bBYMONTH\b', frameworks='EventKit', kind='init')
+    assert any('BYMONTH' in h.op.param_docs.get('monthsOfTheYear', '') for h in rules)
     assert sdksearch('zzz_no_such').unsearched is not None  # default scope reports unextracted stubs
     from fastcocoa.surface import SdkHits
     sliced = SdkHits([1, 2, 3], unsearched=['Speech'])[:2]  # `_new` carries whole-collection state, per L's subclass contract

@@ -201,8 +201,8 @@ def _search(fw, pat, kind):
         for head,e in _methods(t):
             entry_kind = _kindof(e, head)
             if kind and kind != entry_kind: continue
-            types = filter(None, [*e['ptypes'], *e.get('ptexts', [])])
-            if pat.search(' '.join([e['cls'], head, *e['labels'], *types, e.get('doc', '')])):
+            params = (s for k in ('labels', 'ptypes', 'ptexts', 'pnames', 'pdocs') for s in e.get(k, ()) if s)
+            if pat.search(' '.join([e['cls'], head, *params, e.get('doc', '')])):
                 yield SdkHit(fw, entry_kind, op=SdkOp(fw, head, e))
     if kind in (None, 'enum'):
         for en,cs in t.get('enums', {}).items():

@@ -27,23 +27,18 @@ def _param_type(p):
     return None,text if text and text!='Any' else None
 
 
-def _clean(s): return ' '.join(s.split())[:200]
-
-
 def _parsedoc(lines):
-    "An `(abstract, {param: doc})` pair from HeaderDoc comment lines: `@abstract` (else `@discussion`, else untagged lead text), plus `@param`s"
-    tags, cur = {'': []}, ''
-    for l in lines:
-        if (m := re.match(r'\s*@(\w+)\s*(.*)', l)):
-            cur = m[1]
-            tags.setdefault(cur, []).append(m[2])
-        else: tags.setdefault(cur, []).append(l)
-    abstract = _clean(' '.join(tags.get('abstract') or tags.get('discussion') or tags['']))
-    params = {}
-    for p in tags.get('param', []):
-        w = p.split(None, 1)
-        if len(w) == 2: params[w[0]] = _clean(w[1])
-    return abstract, params
+    "Read the abstract and each @param up to the next HeaderDoc tag."
+    lead,*fields = re.split(r'(?m)^\s*@(?=\w)', '\n'.join(lines))
+    tags,params = {},{}
+    for field in fields:
+        tag,_,text = ' '.join(field.split()).partition(' ')
+        if tag == 'param':
+            name,_,desc = text.partition(' ')
+            if desc: params[name] = desc
+        else: tags[tag] = text
+    abstract = tags.get('abstract') or tags.get('discussion') or ' '.join(lead.split())
+    return abstract[:200],params
 
 
 def _selector(decl):
@@ -80,7 +75,7 @@ def _read_header(lines, seldocs, clsdocs):
             while ';' not in s and '{' not in s:
                 if (line := next(lines, None)) is None: return
                 s += ' ' + line
-            if pending and pending[0] and (sel := _selector(s)): seldocs.setdefault((cls,sel), pending)
+            if pending and any(pending) and (sel := _selector(s)): seldocs.setdefault((cls,sel), pending)
             pending = None
         elif s and not s.startswith('//') and not re.fullmatch(r'[A-Z][A-Z0-9_]*(\(.*\))?;?', s):
             pending = None  # Availability macros can separate a comment from its declaration.
@@ -135,7 +130,7 @@ def _distill(g, hdocs):
 _tables = {}
 
 
-def _cache_dir(): return xdg_cache_home()/'fastcocoa'/'v6'/sdk_path().resolve().name
+def _cache_dir(): return xdg_cache_home()/'fastcocoa'/'v7'/sdk_path().resolve().name
 
 
 def _methods(table):
