@@ -19,7 +19,7 @@ Importing a class through a framework stub pythonifies it, and no other setup ex
 
 - Declared properties are real Python descriptors, generated from the ObjC runtime's own metadata. `ev.title = t` writes, and reads convert: `NSString` to `str`, `NSDate` to `datetime`, `NSData` to `bytes`, `NSNumber` to `bool`/`int`/`float`, containers recursively, lists to `fastcore`'s `L`.
 - Keyword arguments are assembled into selectors: `o.saveEvent(ev, span=x)` calls `saveEvent:span:error:`, and a trailing `error:` out-param raises instead of returning (`chk` does the same for raw calls). A string passed where an integer enum belongs resolves by unique constant suffix, so `span='thisEvent'` finds `EKSpanThisEvent`.
-- Constructor kwargs reach class factories, `initWith...` initializers, and settable properties in one call: `EKEvent(eventStore=s, title=t, startDate=d)`.
+- Pass constructor keywords first, followed by writable properties. In `NSMutableURLRequest(url=u, HTTPMethod='POST')`, the Swift label `url` selects `initWithURL:`. Fastcocoa then sets `HTTPMethod`.
 - Indexed collections (`count`/`objectAtIndex:`) get `len`, indexing, lazy iteration, and an `L`-style `map`, so `first(PHAsset.fetchAssets(options=o))` and `.map(f)` both work.
 - Every object returned through the bridge is swept (pythonified) on the way out, so private cluster subclasses and KVO-swizzled instances behave like their public ancestors.
 
@@ -264,6 +264,22 @@ class _Selectors:
         if e.get('throws') and e['sel'].endswith('error:'): return chk(method(*vals, None))
         return method(*vals)
 
+    def construct(self, kwargs):
+        cls = self.cls
+        e,vals = self.match('init', (), kwargs)
+        if e is not None:
+            ms = cls.pyobjc_classMethods if e['side']=='cm' else cls.alloc()
+            m = getattr(ms, e['sel'].replace(':', '_'), None)
+            if m is not None: return self.invoke(e, m, vals)
+        base = re.sub(r'^[A-Z]+(?=[A-Z])', '', cls.__name__)
+        ks,vals = list(kwargs),kwargs.values()
+        for head in (base[0].lower()+base[1:], base):
+            if (m := getattr(cls.pyobjc_classMethods, _with_join(head, ks), None)) is not None: return m(*vals)
+        init = _with_join('init', ks)
+        sel = init.replace('_', ':')
+        if cls.instancesRespondToSelector_(sel): return getattr(cls.alloc(), init)(*vals)
+        if cls.instancesRespondToSelector_(sel + 'error:'): return chk(getattr(cls.alloc(), init + 'error_')(*vals, None))
+
 
 def _responds(klass, e):
     "Does `klass` actually answer entry `e`'s selector, on the right side?"
@@ -321,16 +337,6 @@ def _finish(fut, a, throws):
         if err is not None: return fut.set_exception(RuntimeError(str(err)))
     a = [topy(o) for o in a]
     fut.set_result(a[0] if len(a) == 1 else tuple(a) if a else None)
-
-
-def _swiftinit(cls, kwargs):
-    "An instance from the Swift `init(...)` table row matching `kwargs`: a class factory or `initWith...` selector"
-    lookup = _Selectors(cls, None)
-    e,vals = lookup.match('init', (), kwargs)
-    if e is None: return None
-    ms = cls.pyobjc_classMethods if e['side']=='cm' else cls.alloc()
-    m = getattr(ms, e['sel'].replace(':', '_'), None)
-    if m is not None: return lookup.invoke(e, m, vals)
 
 
 def _with_join(name, ks): return f"{name}With{ks[0][0].upper()}{ks[0][1:]}_" + ''.join(f'{k}_' for k in ks[1:])
@@ -407,32 +413,20 @@ def _fc_mgetattr(cls, name):
 
 
 def _fc_call(cls, *args, **kwargs):
-    """Metaclass `__call__`: pyobjc's init handling first; then the longest leading kwarg run that names a class factory or `initWith...` (with or without a trailing `error:`), with every remaining kwarg assigned as a settable property - so `EKEvent(eventStore=s, title=t)` constructs and configures in one call"""
+    "Try pyobjc first. Match the longest prefix of keywords to a constructor, then set the remaining properties in order."
     try: return _sweep(objc.objc_class.__call__(cls, *args, **kwargs))
     except TypeError:
         if args or not kwargs: raise
-        if (o := _swiftinit(cls, kwargs)) is not None: return _sweep(o)
-        base = re.sub(r'^[A-Z]+(?=[A-Z])', '', cls.__name__)
-        ks = list(kwargs)
-        for n in range(len(ks), -1, -1):
-            lead,rest = ks[:n],ks[n:]
-            if not all(_settable(cls, k) for k in rest): continue
-            o = _construct(cls, base, lead, [kwargs[k] for k in lead]) if n else objc.objc_class.__call__(cls)
-            if o is None: continue
-            _sweep(o)  # class clusters put the property setters on the live leaf
-            for k in rest: setattr(o, k, kwargs[k])
-            return o
-        raise
-
-
-def _construct(cls, base, ks, vals):
-    "An instance from a class factory or `initWith...` named by kwarg run `ks`, or None when neither exists"
-    for head in (base[0].lower()+base[1:], base):
-        if (m := getattr(cls.pyobjc_classMethods, _with_join(head, ks), None)) is not None: return m(*vals)
-    init = _with_join('init', ks)
-    sel = init.replace('_', ':')
-    if cls.instancesRespondToSelector_(sel): return getattr(cls.alloc(), init)(*vals)
-    if cls.instancesRespondToSelector_(sel + 'error:'): return chk(getattr(cls.alloc(), init + 'error_')(*vals, None))
+        lookup,props = _Selectors(cls, None),[]
+        while kwargs:
+            if (o := lookup.construct(kwargs)) is not None: break
+            k,v = kwargs.popitem()
+            if not _settable(cls, k): raise
+            props.append((k,v))
+        else: o = objc.objc_class.__call__(cls)
+        _sweep(o)  # class clusters put the property setters on the live leaf
+        for k,v in reversed(props): setattr(o, k, v)
+        return o
 
 
 def _settable(cls, name):
