@@ -272,10 +272,10 @@ class _Selectors:
             m = getattr(ms, e['sel'].replace(':', '_'), None)
             if m is not None: return self.invoke(e, m, vals)
         base = re.sub(r'^[A-Z]+(?=[A-Z])', '', cls.__name__)
-        ks,vals = list(kwargs),kwargs.values()
+        vals = kwargs.values()
         for head in (base[0].lower()+base[1:], base):
-            if (m := getattr(cls.pyobjc_classMethods, _with_join(head, ks), None)) is not None: return m(*vals)
-        init = _with_join('init', ks)
+            if (m := getattr(cls.pyobjc_classMethods, _objc_selector(head, kwargs), None)) is not None: return m(*vals)
+        init = _objc_selector('init', kwargs)
         sel = init.replace('_', ':')
         if cls.instancesRespondToSelector_(sel): return getattr(cls.alloc(), init)(*vals)
         if cls.instancesRespondToSelector_(sel + 'error:'): return chk(getattr(cls.alloc(), init + 'error_')(*vals, None))
@@ -339,7 +339,13 @@ def _finish(fut, a, throws):
     fut.set_result(a[0] if len(a) == 1 else tuple(a) if a else None)
 
 
-def _with_join(name, ks): return f"{name}With{ks[0][0].upper()}{ks[0][1:]}_" + ''.join(f'{k}_' for k in ks[1:])
+def _objc_selector(head, kwargs, args=()):
+    if len(args)==1: labels = kwargs
+    elif not args and kwargs:
+        first,*labels = kwargs
+        head += 'With' + first[0].upper() + first[1:]
+    else: raise TypeError(f'{head}: pass at most one positional argument; label the rest')
+    return '_'.join([head, *labels]) + '_'
 
 
 class _Caller:
@@ -374,10 +380,7 @@ class _Caller:
             if lookup.side=='im' and e['cls'] not in lookup.names: _healmeta(lookup.cls, e)
             if (m := getattr(ms, e['sel'].replace(':', '_'), None)) is not None:
                 return topy(lookup.invoke(e, m, vals))
-        ks = list(kwargs)
-        if len(args)==1: sel = '_'.join([self.name, *ks]) + '_'
-        elif not args and ks: sel = _with_join(self.name, ks)
-        else: raise TypeError(f'{self.name}: pass at most one positional argument; label the rest')
+        sel = _objc_selector(self.name, kwargs, args)
         m = getattr(ms, sel, None)
         autoerr = m is None
         if autoerr: m = getattr(ms, sel+'error_', None)

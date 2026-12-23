@@ -6,6 +6,7 @@ Wraps `swift`, `codesign`, `ditto`, `pkgbuild`, `productbuild`, `notarytool`, an
 # - title: Swift Build and Signing
 
 from fastcore.utils import *
+from functools import cache
 import html, json, platform, plistlib, re, shutil, tempfile
 
 __all__ = ['build_app', 'swift_build', 'mk_app', 'sign', 'verify_sig', 'codesign_req', 'signing_ids', 'installer_ids',
@@ -151,6 +152,17 @@ def _html_doc(s:str) -> str:
     return f'<!DOCTYPE html><html><body style="font-family:-apple-system,sans-serif;font-size:13px;line-height:1.5">{body}</body></html>'
 
 
+def _pkg_scripts(scripts, tmp):
+    src = Path(scripts).expanduser()
+    if not src.is_file(): return src
+    dest = tmp/'scripts'
+    dest.mkdir()
+    post = dest/'postinstall'
+    shutil.copy2(src, post)
+    post.chmod(0o755)
+    return dest
+
+
 def mk_pkg(
     dest, # Path of the `.pkg` to write
     bundle_id:str, # Reverse-DNS package identifier
@@ -175,39 +187,28 @@ def mk_pkg(
             cmd += ['--root', root]
             if install_location: cmd += ['--install-location', install_location]
         else: cmd += ['--nopayload']
-        if scripts:
-            sp = Path(scripts).expanduser()
-            if sp.is_file():
-                sdir = tmp/'scripts'
-                sdir.mkdir()
-                shutil.copy2(sp, sdir/'postinstall')
-                (sdir/'postinstall').chmod(0o755)
-                sp = sdir
-            cmd += ['--scripts', sp]
+        if scripts: cmd += ['--scripts', _pkg_scripts(scripts, tmp)]
         run(*cmd, tmp/'component.pkg')
-        dom = 'enable_currentUserHome="true" enable_localSystem="false"' if user_home else 'enable_currentUserHome="false" enable_localSystem="true"'
-        res,tags = tmp/'res',[]
+        res,tags = tmp/'res',''
         for kind,body in [('welcome', welcome), ('conclusion', conclusion)]:
             if not body: continue
             res.mkdir(exist_ok=True)
             (res/f'{kind}.html').write_text(_html_doc(body))
-            tags.append(f'    <{kind} file="{kind}.html" mime-type="text/html"/>')
-        t,bid,ver = (html.escape(str(x), quote=True) for x in (title or dest.stem, bundle_id, version))
-        arch = f' hostArchitectures="{html.escape(host_architectures, quote=True)}"' if host_architectures else ''
-        dist = '\n'.join([
-            '<?xml version="1.0" encoding="utf-8"?>',
-            '<installer-gui-script minSpecVersion="2">',
-            f'    <title>{t}</title>',
-            f'    <domains enable_anywhere="false" {dom}/>',
-            f'    <options customize="never" require-scripts="false" rootVolumeOnly="false"{arch}/>',
-            *tags,
-            '    <choices-outline><line choice="default"/></choices-outline>',
-            f'    <choice id="default" title="{t}"><pkg-ref id="{bid}"/></choice>',
-            f'    <pkg-ref id="{bid}" version="{ver}" onConclusion="none">component.pkg</pkg-ref>',
-            '</installer-gui-script>',
-        ])
-        (tmp/'distribution.xml').write_text(dist)
-        pcmd = ['productbuild', '--distribution', tmp/'distribution.xml', '--package-path', tmp]
+            tags += f'\n    <{kind} file="{kind}.html" mime-type="text/html"/>'
+        home,system = ('true','false') if user_home else ('false','true')
+        t,bid,ver = (html.escape(str(x)) for x in (title or dest.stem, bundle_id, version))
+        arch = f' hostArchitectures="{html.escape(host_architectures)}"' if host_architectures else ''
+        dist = tmp/'distribution.xml'
+        dist.write_text(fr'''<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>{t}</title>
+    <domains enable_anywhere="false" enable_currentUserHome="{home}" enable_localSystem="{system}"/>
+    <options customize="never" require-scripts="false" rootVolumeOnly="false"{arch}/>{tags}
+    <choices-outline><line choice="default"/></choices-outline>
+    <choice id="default" title="{t}"><pkg-ref id="{bid}"/></choice>
+    <pkg-ref id="{bid}" version="{ver}" onConclusion="none">component.pkg</pkg-ref>
+</installer-gui-script>''')
+        pcmd = ['productbuild', '--distribution', dist, '--package-path', tmp]
         if tags: pcmd += ['--resources', res]
         if identity is None:
             identity = first(installer_ids())
@@ -253,8 +254,9 @@ def symbolgraph(
     return json.loads(f.read_text())
 
 
+@cache
 def sdk_path() -> Path:
-    "The active macOS SDK root"
+    "The active macOS SDK root, cached for this process."
     return Path(run('xcrun --show-sdk-path'))
 
 

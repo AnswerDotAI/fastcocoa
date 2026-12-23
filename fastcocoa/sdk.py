@@ -66,19 +66,19 @@ def _read_header(lines, seldocs, clsdocs):
                 block.append(line)
             block[-1] = block[-1].partition('*/')[0]
             pending = _parsedoc(l.lstrip('* ') for l in block)
-        elif m := re.match(r'@(?:interface|protocol)\s+(\w+)', s):
+            continue
+        # Availability macros can separate a comment from its declaration.
+        if not s or s.startswith('//') or re.fullmatch(r'[A-Z][A-Z0-9_]*(\(.*\))?;?', s): continue
+        if m := re.match(r'@(?:interface|protocol)\s+(\w+)', s):
             cls = m[1]
             if pending and pending[0]: clsdocs.setdefault(cls, pending[0])
-            pending = None
         elif s.startswith('@end'): cls = None
         elif cls and s.startswith(('-', '+')):
             while ';' not in s and '{' not in s:
                 if (line := next(lines, None)) is None: return
                 s += ' ' + line
             if pending and any(pending) and (sel := _selector(s)): seldocs.setdefault((cls,sel), pending)
-            pending = None
-        elif s and not s.startswith('//') and not re.fullmatch(r'[A-Z][A-Z0-9_]*(\(.*\))?;?', s):
-            pending = None  # Availability macros can separate a comment from its declaration.
+        pending = None
 
 
 def _headerdocs(modname):
@@ -148,8 +148,9 @@ def sdktable(modname: str) -> dict:
             f.parent.mkdir(parents=True, exist_ok=True)
             try: hdocs = _headerdocs(modname)
             except Exception: hdocs = None  # docs are best-effort: a header parse failure must not cost the Swift names
-            f.write_text(json.dumps(_distill(symbolgraph(modname), hdocs)))
-        t = json.loads(f.read_text())
+            t = _distill(symbolgraph(modname), hdocs)
+            f.write_text(json.dumps(t))
+        else: t = json.loads(f.read_text())
     except Exception as e:
         warnings.warn(f'fastcocoa: no Swift names for {modname} (symbol graph extraction failed: {e})')
         t = {}
