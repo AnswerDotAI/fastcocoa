@@ -60,21 +60,22 @@ def mk_app(
     "Assemble a macOS app bundle around `exe`, copying sibling SwiftPM `.bundle` dirs into `Contents/Resources/`"
     exe,dest = Path(exe).expanduser(),Path(dest).expanduser()
     if dest.exists(): shutil.rmtree(dest)
-    macos = dest/'Contents/MacOS'
+    contents = dest/'Contents'
+    macos,res = contents/'MacOS',contents/'Resources'
     macos.mkdir(parents=True)
-    shutil.copy2(exe, macos/exe.name)
+    shutil.copy2(exe, macos)
     info = dict(CFBundleIdentifier=bundle_id, CFBundleExecutable=exe.name, CFBundleName=exe.name,
         CFBundlePackageType='APPL', LSUIElement=True, **plist)  # LSUIElement, not LSBackgroundOnly: no Dock icon, but a window can still come to the front
     if app_icon:
         from iconmage import compile_icon  # optional dep: only icon compilation needs it
-        info.update(compile_icon(app_icon, dest/'Contents/Resources', deployment_target))
+        info.update(compile_icon(app_icon, res, deployment_target))
     bundles = {b.name: b for b in sorted(exe.parent.glob('*.bundle')) if b.is_dir()}
     for rel,src in (bundles | (resources or {})).items():
-        src,dst = Path(src).expanduser(),dest/'Contents/Resources'/rel
+        src,dst = Path(src).expanduser(),res/rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         if src.is_dir(): shutil.copytree(src, dst, dirs_exist_ok=True)
         else: shutil.copy2(src, dst)
-    (dest/'Contents/Info.plist').write_bytes(plistlib.dumps(info))
+    (contents/'Info.plist').write_bytes(plistlib.dumps(info))
     return dest
 
 """## Signing and archiving
@@ -227,7 +228,7 @@ def notarize(
     path = Path(path).expanduser()
     if profile is None: profile = os.environ['NOTARY_PROFILE']
     if staple is None: staple = path.suffix.lower() != '.zip'
-    out = run('xcrun', 'notarytool', 'submit', path, '--keychain-profile', profile, '--wait', '--output-format', 'json')
+    out = run('xcrun', 'notarytool', 'submit', path, '--keychain-profile', profile, '--wait', '--output-format', 'json', stderr=False)
     if json.loads(out).get('status') != 'Accepted': raise RuntimeError(out)
     if staple: run('xcrun', 'stapler', 'staple', path)
     return path
