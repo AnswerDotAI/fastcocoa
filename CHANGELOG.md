@@ -1,5 +1,12 @@
 <!-- do not remove -->
 
+## 0.1.9
+
+### Bug Fixes
+
+- Keep notarization diagnostics out of JSON responses ([#8](https://github.com/AnswerDotAI/fastcocoa/pull/8)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.8
 
 ### New Features
