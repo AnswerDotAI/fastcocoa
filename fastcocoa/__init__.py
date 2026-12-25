@@ -61,7 +61,7 @@ c(displayID=CGMainDisplayID())            # construct it
 # - order: 1
 # - title: Bridge and SDK Search
 
-import asyncio, sys, threading
+import asyncio, queue, sys
 from functools import cache
 from contextlib import contextmanager
 from datetime import datetime
@@ -472,14 +472,12 @@ def wait_cb(
     **kwargs # Keyword args for `f`; `...` marks the callback slot
 )->list: # Callback arguments converted through `topy`
     "Blocking twin of `Sig` for worker-thread bodies: call `f`, return the callback's args as Python values"
-    got, evt = [], threading.Event()
-    def cb(*a):
-        got.extend(a)
-        evt.set()
     if not any(v is ... for v in (*args, *kwargs.values())): raise ValueError('mark the callback slot with `...`')
+    got = queue.SimpleQueue()
+    def cb(*a): got.put(list(a))
     f(*(cb if v is ... else v for v in args), **{k: cb if v is ... else v for k,v in kwargs.items()})
-    if not evt.wait(secs): raise TimeoutError('Cocoa callback did not arrive')
-    return topy(got)
+    try: return topy(got.get(timeout=secs))
+    except queue.Empty: raise TimeoutError('Cocoa callback did not arrive') from None
 
 
 @contextmanager
