@@ -1,5 +1,12 @@
 <!-- do not remove -->
 
+## 0.1.10
+
+### Bug Fixes
+
+- Return only the first callback's arguments from wait_cb ([#9](https://github.com/AnswerDotAI/fastcocoa/pull/9)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.9
 
 ### Bug Fixes
