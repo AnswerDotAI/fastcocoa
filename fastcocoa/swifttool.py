@@ -22,7 +22,7 @@ Use `build_app()` for the full release pipeline (compile, assemble `.app`, sign,
 def build_app(
     path, # Swift package directory
     bundle_id:str, # CFBundleIdentifier, which TCC grants attach to
-    identity:str=None, # Signing identity; the sole Developer ID one if None
+    identity:str=None, # Signing identity; first Developer ID if None
     hardened:bool=True, # Enable the hardened runtime, which requires an entitlement per protected resource
     app_icon=None, # Optional Icon Composer `.icon` document
     deployment_target:str=None, # Minimum macOS version; required with `app_icon`
@@ -86,11 +86,12 @@ Always archive signed macOS bundles with `zip_app()` (`ditto`) rather than `zipf
 
 def sign(
     path, # Bundle or binary to sign
-    identity:str=None, # Signing identity; the sole Developer ID one if None
+    identity:str=None, # Signing identity; first Developer ID if None
     hardened:bool=True # Enable the hardened runtime, which requires an entitlement per protected resource
 )->str: # Signing identity used
     "Code-sign `path`, replacing any existing signature"
-    if identity is None: identity = first(o for o in signing_ids() if o.startswith('Developer ID'))
+    if identity is None:
+        identity = req(first(o for o in signing_ids() if o.startswith('Developer ID')), 'No Developer ID signing identity found', RuntimeError)
     opts = ['--options', 'runtime'] if hardened else []
     run('codesign', '--force', '--sign', identity, *opts, path)
     return identity
@@ -193,6 +194,7 @@ def mk_pkg(
 )->Path: # Written `.pkg` path
     "Build and sign a macOS installer `.pkg` via `pkgbuild` and `productbuild`"
     dest = Path(dest).expanduser()
+    if identity is None: identity = req(first(installer_ids()), 'No Developer ID Installer identity found', RuntimeError)
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
@@ -203,18 +205,15 @@ def mk_pkg(
         else: cmd += ['--nopayload']
         if scripts: cmd += ['--scripts', _pkg_scripts(scripts, tmp)]
         run(*cmd, tmp/'component.pkg')
-        res = tmp/'res'
         pages = {k:s for k,s in (('welcome', welcome), ('conclusion', conclusion)) if s}
-        if pages:
-            res.mkdir()
-            for kind,body in pages.items(): (res/f'{kind}.html').write_text(_html_doc(body))
         dist = tmp/'distribution.xml'
         dist.write_bytes(_distribution(title or dest.stem, bundle_id, version, user_home, host_architectures, pages).bytes())
         pcmd = ['productbuild', '--distribution', dist, '--package-path', tmp]
-        if pages: pcmd += ['--resources', res]
-        if identity is None:
-            identity = first(installer_ids())
-            if not identity: raise RuntimeError('No Developer ID Installer identity found')
+        if pages:
+            res = tmp/'res'
+            res.mkdir()
+            for kind,body in pages.items(): (res/f'{kind}.html').write_text(_html_doc(body))
+            pcmd += ['--resources', res]
         if identity: pcmd += ['--sign', identity]
         run(*pcmd, dest)
     return dest

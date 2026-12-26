@@ -212,8 +212,10 @@ def test_table_docs():
 def test_sdkop():
     "A table entry renders as a documented op record: Swift labels kept verbatim, keywords suffixed, docs URL derived"
     t = sdktable('EventKit')
-    op = first(sdkops('EventKit', 'init', t['classes']['EKAlarm']['init'][:1]))
-    assert str(op.__signature__) == '(absoluteDate: datetime.datetime)'  # labels are Swift's, never snaked
+    alarm = first(o for o in t['classes']['EKAlarm']['init'] if o['sel']=='alarmWithAbsoluteDate:')
+    op = first(sdkops('EventKit', 'init', [alarm]))
+    assert list(op.__signature__.parameters) == ['absoluteDate'] and 'datetime.datetime' in str(op.__signature__)
+    assert alarm['pnames'] == ['date'] and alarm['pdocs'][0]
     st = first(sdkops('EventKit', 'authorizationStatus', t['classes']['EKEventStore']['authorizationStatus']))
     assert 'for_' in st.__signature__.parameters  # keyword label grows the underscore `swiftkey` strips
     assert op.docs_url == 'https://developer.apple.com/documentation/eventkit/ekalarm/init(absolutedate:)'
