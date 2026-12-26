@@ -6,6 +6,7 @@ Wraps `swift`, `codesign`, `ditto`, `pkgbuild`, `productbuild`, `notarytool`, an
 # - title: Swift Build and Signing
 
 from fastcore.utils import *
+from fastcore.xml import E
 from functools import cache
 import html, json, platform, plistlib, re, shutil, tempfile
 
@@ -164,6 +165,18 @@ def _pkg_scripts(scripts, tmp):
     return dest
 
 
+def _distribution(title, bundle_id, version, user_home, arch, pages):
+    e = E()
+    return e('installer-gui-script',
+        e.title(title),
+        e.domains(enable_anywhere=False, enable_currentUserHome=user_home, enable_localSystem=not user_home),
+        e.options(customize='never', attrs_={'require-scripts':False}, rootVolumeOnly=False, hostArchitectures=arch or None),
+        [e(kind, file=f'{kind}.html', attrs_={'mime-type':'text/html'}) for kind in pages],
+        e('choices-outline', e.line(choice='default')),
+        e.choice(e('pkg-ref', id=bundle_id), id='default', title=title),
+        e('pkg-ref', 'component.pkg', id=bundle_id, version=version, onConclusion='none'),
+        minSpecVersion='2')
+
 def mk_pkg(
     dest, # Path of the `.pkg` to write
     bundle_id:str, # Reverse-DNS package identifier
@@ -190,27 +203,15 @@ def mk_pkg(
         else: cmd += ['--nopayload']
         if scripts: cmd += ['--scripts', _pkg_scripts(scripts, tmp)]
         run(*cmd, tmp/'component.pkg')
-        res,tags = tmp/'res',''
-        for kind,body in [('welcome', welcome), ('conclusion', conclusion)]:
-            if not body: continue
-            res.mkdir(exist_ok=True)
-            (res/f'{kind}.html').write_text(_html_doc(body))
-            tags += f'\n    <{kind} file="{kind}.html" mime-type="text/html"/>'
-        home,system = ('true','false') if user_home else ('false','true')
-        t,bid,ver = (html.escape(str(x)) for x in (title or dest.stem, bundle_id, version))
-        arch = f' hostArchitectures="{html.escape(host_architectures)}"' if host_architectures else ''
+        res = tmp/'res'
+        pages = {k:s for k,s in (('welcome', welcome), ('conclusion', conclusion)) if s}
+        if pages:
+            res.mkdir()
+            for kind,body in pages.items(): (res/f'{kind}.html').write_text(_html_doc(body))
         dist = tmp/'distribution.xml'
-        dist.write_text(fr'''<?xml version="1.0" encoding="utf-8"?>
-<installer-gui-script minSpecVersion="2">
-    <title>{t}</title>
-    <domains enable_anywhere="false" enable_currentUserHome="{home}" enable_localSystem="{system}"/>
-    <options customize="never" require-scripts="false" rootVolumeOnly="false"{arch}/>{tags}
-    <choices-outline><line choice="default"/></choices-outline>
-    <choice id="default" title="{t}"><pkg-ref id="{bid}"/></choice>
-    <pkg-ref id="{bid}" version="{ver}" onConclusion="none">component.pkg</pkg-ref>
-</installer-gui-script>''')
+        dist.write_bytes(_distribution(title or dest.stem, bundle_id, version, user_home, host_architectures, pages).bytes())
         pcmd = ['productbuild', '--distribution', dist, '--package-path', tmp]
-        if tags: pcmd += ['--resources', res]
+        if pages: pcmd += ['--resources', res]
         if identity is None:
             identity = first(installer_ids())
             if not identity: raise RuntimeError('No Developer ID Installer identity found')

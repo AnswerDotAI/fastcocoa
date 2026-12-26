@@ -310,3 +310,17 @@ def test_protocols():
     hits = sdksearch('windowDidEnterFullScreen', frameworks='AppKit')
     assert hits and all(h.kind == 'protocol' and '[protocol]' in repr(h) for h in hits)
     assert not sdksearch('windowDidEnterFullScreen', frameworks='AppKit', kind='im')  # im excludes protocol rows
+
+
+def test_installer(tmp_path):
+    "Installer accepts a per-user package with a welcome page and a title containing XML punctuation."
+    from fastcocoa.swifttool import mk_pkg
+    from fastcore.utils import run
+    from xml.etree import ElementTree
+    script = tmp_path/'prepare'
+    script.write_text('#!/bin/sh\nexit 0\n')
+    pkg = mk_pkg(tmp_path/'demo.pkg', 'com.example.demo', scripts=script, title='A & B', welcome='Welcome', identity=False)
+    run('pkgutil', '--expand', pkg, tmp_path/'unpacked')
+    dist = ElementTree.parse(tmp_path/'unpacked/Distribution')
+    assert dist.findtext('title')=='A & B' and dist.find('domains').get('enable_currentUserHome')=='true'
+    assert (tmp_path/'unpacked/Resources'/dist.find('welcome').get('file')).is_file()
