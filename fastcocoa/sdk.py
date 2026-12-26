@@ -58,26 +58,26 @@ def _read_header(lines, seldocs, clsdocs):
         if s.startswith('///'):
             slashes.append(s[3:])
             continue
-        if slashes: pending,slashes = _parsedoc(slashes),[]
+        if slashes: pending,slashes = slashes,[]
         if s.startswith(('/*!', '/**')) and not s.startswith('/**/'):
             block = [s[3:]]
             while '*/' not in block[-1]:
                 if (line := next(lines, None)) is None: return
                 block.append(line)
             block[-1] = block[-1].partition('*/')[0]
-            pending = _parsedoc(l.lstrip('* ') for l in block)
+            pending = (l.lstrip('* ') for l in block)
             continue
         # Availability macros can separate a comment from its declaration.
         if not s or s.startswith('//') or re.fullmatch(r'[A-Z][A-Z0-9_]*(\(.*\))?;?', s): continue
         if m := re.match(r'@(?:interface|protocol)\s+(\w+)', s):
             cls = m[1]
-            if pending and pending[0]: clsdocs.setdefault(cls, pending[0])
+            if pending and (abstract := _parsedoc(pending)[0]): clsdocs.setdefault(cls, abstract)
         elif s.startswith('@end'): cls = None
         elif cls and s.startswith(('-', '+')):
             while ';' not in s and '{' not in s:
                 if (line := next(lines, None)) is None: return
                 s += ' ' + line
-            if pending and any(pending) and (sel := _selector(s)): seldocs.setdefault((cls,sel), pending)
+            if pending and (sel := _selector(s)) and any(doc := _parsedoc(pending)): seldocs.setdefault((cls,sel), doc)
         pending = None
 
 
@@ -95,7 +95,7 @@ def _method(s, match, docs):
     owner,cls,side,sel = match.groups()
     head,_,tail = s['names']['title'].partition('(')
     params = (s.get('functionSignature') or {}).get('parameters', [])
-    names = [p.get('name') for p in params]
+    names = [p.get('internalName') or p.get('name') for p in params]
     types = [_param_type(p) for p in params]
     labels = [label for label in tail.removesuffix(')').split(':') if label]
     e = dict(cls=cls, sel=sel, labels=labels, side=side, ptypes=[t for t,_ in types])
@@ -103,8 +103,8 @@ def _method(s, match, docs):
     if any(texts := [txt for _,txt in types]): e['ptexts'] = texts
     if any(names): e['pnames'] = names
     if (hd := docs.get((cls,sel))):
-        e['doc'] = hd[0]
-        if any(pd := [hd[1].get(n) for n in names]): e['pdocs'] = pd
+        e['doc'], fields = hd
+        if any(pd := [fields.get(p.get('internalName')) or fields.get(p.get('name')) for p in params]): e['pdocs'] = pd
     for f in s.get('declarationFragments', []):
         if f['kind']=='keyword' and f['spelling'] in ('throws','async'): e[f['spelling']] = 1
     return head,e
@@ -130,7 +130,7 @@ def _distill(g, hdocs):
 _tables = {}
 
 
-def _cache_dir(): return xdg_cache_home()/'fastcocoa'/'v7'/sdk_path().resolve().name
+def _cache_dir(): return xdg_cache_home()/'fastcocoa'/'v9'/sdk_path().resolve().name
 
 
 def _methods(table):
